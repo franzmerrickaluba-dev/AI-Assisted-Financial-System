@@ -5,3 +5,12 @@ pillow==10.4.0
 pytesseract==0.3.13
 psycopg==3.2.3
 psutil==6.0.0
+langchain
+langchain-openai
+langchain-community
+langchain-huggingface
+langchain-core
+langchain-postgres
+sentence-transformers
+python-dotenv
+tavily-python
