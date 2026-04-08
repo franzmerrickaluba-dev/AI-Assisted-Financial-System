@@ -165,6 +165,7 @@
   display: flex;
   flex-direction: column;
   gap: 0;
+  min-width: 0;
 }
 
 .home-panel {
@@ -176,8 +177,10 @@
   height: auto;
   max-height: calc(100svh - 220px);
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 24px;
   display: block;
+  min-width: 0;
 }
 
 .home-panel-content {
@@ -190,10 +193,11 @@
   gap: 10px;
   max-height: none;
   overflow: visible;
+  min-width: 0;
 }
 
 .assistant-merge {
-  gap: 20px;
+  gap: 14px;
   height: 100%;
   max-width: 100%;
   align-items: stretch;
@@ -253,21 +257,24 @@
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 12px;
   background: rgba(214, 198, 255, 0.52);
-  padding: 14px 14px 18px;
+  padding: 12px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .assistant-stage {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .assistant-stage-heading {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .assistant-stage-heading h2 {
@@ -288,9 +295,9 @@
   align-self: flex-start;
   border: 1px solid rgba(36, 21, 70, 0.18);
   border-radius: 8px;
-  background: rgba(97, 66, 202, 0.72);
-  color: #130d25;
-  padding: 9px 14px;
+  background: rgba(97, 66, 202, 0.86);
+  color: #120c24;
+  padding: 8px 12px;
   font-size: 12px;
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -305,12 +312,45 @@
 .assistant-feature-list {
   display: flex;
   flex-direction: column;
-  gap: 84px;
-  padding: 8px 0 24px 12px;
+  gap: 76px;
+  padding: 8px 0 28px 10px;
+}
+
+.assistant-feature-item {
+  opacity: 0;
+  transform: translateY(24px);
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item {
+  animation: assistantFeatureReveal 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(1) {
+  animation-delay: 0.12s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(2) {
+  animation-delay: 0.24s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(4) {
+  animation-delay: 0.48s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(5) {
+  animation-delay: 0.6s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(6) {
+  animation-delay: 0.72s;
 }
 
 .assistant-feature-item h4 {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-size: 12px;
   letter-spacing: 0.04em;
   color: #150d28;
@@ -318,23 +358,163 @@
 
 .assistant-feature-item p {
   margin: 0;
-  max-width: 300px;
+  max-width: 270px;
   font-size: 12px;
   line-height: 1.35;
   color: #170f29;
   text-align: left;
 }
 
+.assistant-feature-item h4,
+.assistant-feature-item p {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.assistant-type-line {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  width: 0;
+  border-right: 2px solid transparent;
+  opacity: 0;
+  max-width: calc(var(--chars, 24) * 1ch + 2ch);
+  padding-right: 0.4ch;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(1) h4 .assistant-type-line {
+  animation: assistantTypingSlow 1.6s steps(22, end) forwards;
+  animation-delay: 0.12s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(1) p .assistant-type-line:nth-child(1) {
+  animation: assistantTypingSlow 2s steps(44, end) forwards;
+  animation-delay: 1.9s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(1) p .assistant-type-line:nth-child(2) {
+  animation: assistantTypingSlow 1.8s steps(40, end) forwards;
+  animation-delay: 4.05s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(1) p .assistant-type-line:nth-child(3) {
+  animation: assistantTypingSlow 1.2s steps(18, end) forwards;
+  animation-delay: 6.1s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(2) h4 .assistant-type-line {
+  animation: assistantTypingSlow 1.5s steps(20, end) forwards;
+  animation-delay: 7.4s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(2) p .assistant-type-line:nth-child(1) {
+  animation: assistantTypingSlow 1.8s steps(36, end) forwards;
+  animation-delay: 9s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(2) p .assistant-type-line:nth-child(2) {
+  animation: assistantTypingSlow 1.6s steps(34, end) forwards;
+  animation-delay: 10.9s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(2) p .assistant-type-line:nth-child(3) {
+  animation: assistantTypingSlow 1.2s steps(22, end) forwards;
+  animation-delay: 12.6s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(3) h4 .assistant-type-line {
+  animation: assistantTypingSlow 1.6s steps(24, end) forwards;
+  animation-delay: 13.9s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(3) p .assistant-type-line:nth-child(1) {
+  animation: assistantTypingSlow 1.8s steps(40, end) forwards;
+  animation-delay: 15.6s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(3) p .assistant-type-line:nth-child(2) {
+  animation: assistantTypingSlow 1.6s steps(34, end) forwards;
+  animation-delay: 17.5s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(3) p .assistant-type-line:nth-child(3) {
+  animation: assistantTypingSlow 0.8s steps(8, end) forwards;
+  animation-delay: 19.2s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(4) h4 .assistant-type-line {
+  animation: assistantTypingSlow 1.6s steps(22, end) forwards;
+  animation-delay: 20.2s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(4) p .assistant-type-line:nth-child(1) {
+  animation: assistantTypingSlow 1.7s steps(34, end) forwards;
+  animation-delay: 21.9s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(4) p .assistant-type-line:nth-child(2) {
+  animation: assistantTypingSlow 1.9s steps(42, end) forwards;
+  animation-delay: 23.7s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(4) p .assistant-type-line:nth-child(3) {
+  animation: assistantTypingSlow 1.3s steps(28, end) forwards;
+  animation-delay: 25.7s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(5) h4 .assistant-type-line {
+  animation: assistantTypingSlow 1.5s steps(20, end) forwards;
+  animation-delay: 27.1s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(5) p .assistant-type-line:nth-child(1) {
+  animation: assistantTypingSlow 1.8s steps(40, end) forwards;
+  animation-delay: 28.7s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(5) p .assistant-type-line:nth-child(2) {
+  animation: assistantTypingSlow 1.7s steps(38, end) forwards;
+  animation-delay: 30.6s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(5) p .assistant-type-line:nth-child(3) {
+  animation: assistantTypingSlow 1s steps(12, end) forwards;
+  animation-delay: 32.4s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(6) h4 .assistant-type-line {
+  animation: assistantTypingSlow 1.6s steps(22, end) forwards;
+  animation-delay: 33.5s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(6) p .assistant-type-line:nth-child(1) {
+  animation: assistantTypingSlow 1.7s steps(34, end) forwards;
+  animation-delay: 35.2s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(6) p .assistant-type-line:nth-child(2) {
+  animation: assistantTypingSlow 1.6s steps(34, end) forwards;
+  animation-delay: 37s;
+}
+
+.assistant-feature-list.is-visible .assistant-feature-item:nth-child(6) p .assistant-type-line:nth-child(3) {
+  animation: assistantTypingSlow 1.3s steps(22, end) forwards;
+  animation-delay: 38.7s;
+}
+
 .assistant-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(180px, 0.72fr);
-  gap: 20px;
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1.7fr) minmax(220px, 0.78fr);
+  gap: 16px;
+  align-items: start;
   width: 100%;
+  min-width: 0;
 }
 
 .assistant-preview {
   display: flex;
+  min-width: 0;
 }
 
 .assistant-preview-card {
@@ -352,13 +532,21 @@
 }
 
 .assistant-preview-card img {
-  width: 100%;
-  height: 100%;
+  width: 160px;
+  height: 160px;
   object-fit: contain;
   object-position: center center;
   display: block;
-  padding: 22px;
+  padding: 0;
   box-sizing: border-box;
+}
+
+.assistant-preview-card p {
+  margin: 0;
+  font-size: 10px;
+  color: rgba(50, 35, 86, 0.62);
+  letter-spacing: 0.04em;
+  text-align: center;
 }
 
 .assistant-features {
@@ -369,10 +557,11 @@
   height: 100%;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .assistant-features h3 {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   font-size: 12px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -385,12 +574,12 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
 }
 
 .assistant-features li {
-  padding: 8px 12px;
+  padding: 7px 12px;
   border-radius: 6px;
   border: 1px solid rgba(104, 75, 190, 0.18);
   background: rgba(231, 222, 255, 0.85);
@@ -452,6 +641,29 @@
 .home-right-buttons button.active {
   background: rgba(244, 239, 255, 0.95);
   box-shadow: inset 0 0 0 1px rgba(72, 51, 138, 0.12);
+}
+
+@keyframes assistantFeatureReveal {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes assistantTypingSlow {
+  from {
+    width: 0;
+    opacity: 1;
+    border-right-color: rgba(21, 13, 40, 0.72);
+  }
+  95% {
+    border-right-color: rgba(21, 13, 40, 0.72);
+  }
+  to {
+    width: calc(var(--chars, 24) * 1ch + 2ch);
+    opacity: 1;
+    border-right-color: transparent;
+  }
 }
 
 

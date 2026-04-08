@@ -1,12 +1,13 @@
-﻿import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import logoAIsquared from '../assets/AI_assisted_Logo.png'
-import assistantPreviewImage from '../assets/AIsquared.png'
 import './homePage.css'
 
 function HomePage() {
   const navigate = useNavigate()
   const [isProfileOpen, setIsProfileOpen] = useState(false)
+  const [assistantFeaturesVisible, setAssistantFeaturesVisible] = useState(false)
+  const assistantFeatureListRef = useRef<HTMLDivElement | null>(null)
   const [activeModule, setActiveModule] = useState<
     | 'document'
     | 'assistant'
@@ -16,6 +17,30 @@ function HomePage() {
     | 'mobilization'
     | 'dataset'
   >('document')
+
+  useEffect(() => {
+    if (activeModule !== 'assistant') {
+      setAssistantFeaturesVisible(false)
+      return
+    }
+
+    const node = assistantFeatureListRef.current
+    if (!node) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setAssistantFeaturesVisible(true)
+          observer.disconnect()
+        }
+      },
+      { threshold: 0.2 }
+    )
+
+    observer.observe(node)
+
+    return () => observer.disconnect()
+  }, [activeModule])
 
   const moduleContent: Record<typeof activeModule, ReactNode> = {
     document: (
@@ -71,10 +96,7 @@ function HomePage() {
             <div className="assistant-layout">
               <div className="assistant-preview">
                 <div className="assistant-preview-card">
-                  <img
-                    src={assistantPreviewImage}
-                    alt="Preview of the AI² Assistant interface"
-                  />
+                  <p>Photo/Video of the AI Assistant UI</p>
                 </div>
               </div>
               <div className="assistant-features">
@@ -98,47 +120,118 @@ function HomePage() {
         >
           Get Started
         </button>
-        <div className="assistant-feature-list">
+        <div
+          ref={assistantFeatureListRef}
+          className={`assistant-feature-list ${
+            assistantFeaturesVisible ? 'is-visible' : ''
+          }`}
+        >
           <div className="assistant-feature-item">
-            <h4>Chat Interface</h4>
+            <h4>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 14 }}>
+                Chat Interface
+              </span>
+            </h4>
             <p>
-              Ask naturally and get context-aware answers from your documents,
-              with memory to help you work faster.
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 44 }}>
+                Ask naturally and get context-aware answers
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 41 }}>
+                from your documents, with memory to help
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 20 }}>
+                you work faster.
+              </span>
             </p>
           </div>
           <div className="assistant-feature-item">
-            <h4>Prompt Policies</h4>
+            <h4>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 15 }}>
+                Prompt Policies
+              </span>
+            </h4>
             <p>
-              Define and enforce prompt rules to ensure safe, consistent, and
-              policy-aligned responses every time.
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 40 }}>
+                Define and enforce prompt rules to ensure
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 37 }}>
+                safe, consistent, and policy-aligned
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 23 }}>
+                responses every time.
+              </span>
             </p>
           </div>
           <div className="assistant-feature-item">
-            <h4>Source Linked Answers</h4>
+            <h4>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 21 }}>
+                Source Linked Answers
+              </span>
+            </h4>
             <p>
-              Every response links to its source documents, enabling quick
-              verification and easy audits.
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 45 }}>
+                Every response links to its source documents,
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 38 }}>
+                enabling quick verification and easy
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 7 }}>
+                audits.
+              </span>
             </p>
           </div>
           <div className="assistant-feature-item">
-            <h4>Document Search</h4>
+            <h4>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 15 }}>
+                Document Search
+              </span>
+            </h4>
             <p>
-              Instantly find invoices, vouchers, and contracts with smart search
-              that understands incomplete or varied inputs.
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 39 }}>
+                Instantly find invoices, vouchers, and
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 45 }}>
+                contracts with smart search that understands
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 29 }}>
+                incomplete or varied inputs.
+              </span>
             </p>
           </div>
           <div className="assistant-feature-item">
-            <h4>Knowledge Lookup</h4>
+            <h4>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 16 }}>
+                Knowledge Lookup
+              </span>
+            </h4>
             <p>
-              Extract key facts and insights from your data to speed up audits,
-              reporting, and anomaly detection.
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 44 }}>
+                Extract key facts and insights from your data
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 41 }}>
+                to speed up audits, reporting, and anomaly
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 10 }}>
+                detection.
+              </span>
             </p>
           </div>
           <div className="assistant-feature-item">
-            <h4>Filters &amp; Facets</h4>
+            <h4>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 17 }}>
+                Filters &amp; Facets
+              </span>
+            </h4>
             <p>
-              Quickly narrow results by vendor, date, amount, or type to find
-              exactly what you need in seconds.
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 40 }}>
+                Quickly narrow results by vendor, date,
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 41 }}>
+                amount, or type to find exactly what
+              </span>
+              <span className="assistant-type-line" style={{ ['--chars' as string]: 22 }}>
+                you need in seconds.
+              </span>
             </p>
           </div>
         </div>
@@ -314,4 +407,3 @@ function HomePage() {
 }
 
 export default HomePage
-

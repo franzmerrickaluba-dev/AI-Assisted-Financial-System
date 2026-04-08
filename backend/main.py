@@ -542,6 +542,34 @@ def get_fields(doc_id: int) -> list[dict[str, Any]]:
             return cur.fetchall()
 
 
+def get_field_summaries() -> list[dict[str, Any]]:
+    query = """
+        SELECT
+            d.id,
+            d.filename,
+            d.folder,
+            d.created_at,
+            MAX(CASE WHEN f.field_name = 'Document Type'
+                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS document_type,
+            MAX(CASE WHEN f.field_name = 'Vendor'
+                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS vendor,
+            MAX(CASE WHEN f.field_name = 'Document Date'
+                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS document_date,
+            MAX(CASE WHEN f.field_name = 'Amount'
+                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS amount,
+            MAX(CASE WHEN f.field_name = 'Reference'
+                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS reference
+        FROM document_uploads d
+        LEFT JOIN extracted_fields f ON f.document_id = d.id
+        GROUP BY d.id, d.filename, d.folder, d.created_at
+        ORDER BY d.created_at DESC
+    """
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(query)
+            return cur.fetchall()
+
+
 def update_corrections(doc_id: int, updates: list[dict[str, Any]]) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -1195,6 +1223,11 @@ def extract_fields(payload: dict[str, Any]) -> JSONResponse:
 @app.get("/fields/{doc_id}")
 def fields(doc_id: int) -> JSONResponse:
     return JSONResponse(jsonable_encoder({"fields": get_fields(doc_id)}))
+
+
+@app.get("/fields-summary")
+def fields_summary() -> JSONResponse:
+    return JSONResponse(jsonable_encoder({"rows": get_field_summaries()}))
 
 
 @app.post("/fields/{doc_id}")

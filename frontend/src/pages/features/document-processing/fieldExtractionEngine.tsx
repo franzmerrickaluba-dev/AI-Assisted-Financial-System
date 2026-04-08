@@ -11,12 +11,26 @@ type UploadRecord = {
   created_at?: string
 }
 
+type FieldSummaryRow = {
+  id: number
+  filename: string
+  folder?: string
+  created_at?: string
+  document_type?: string
+  vendor?: string
+  document_date?: string
+  amount?: string
+  reference?: string
+}
+
 function FieldExtractionEngine() {
   const OCR_ENDPOINT = 'http://localhost:8000/ocr-from-upload'
   const EXTRACT_ENDPOINT = 'http://localhost:8000/extract-fields'
   const UPLOADS_ENDPOINT = 'http://localhost:8000/uploads'
+  const FIELD_SUMMARY_ENDPOINT = 'http://localhost:8000/fields-summary'
 
   const [uploads, setUploads] = useState<UploadRecord[]>([])
+  const [fieldSummaries, setFieldSummaries] = useState<FieldSummaryRow[]>([])
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [progressValue, setProgressValue] = useState(0)
   const [isExtracting, setIsExtracting] = useState(false)
@@ -39,8 +53,20 @@ function FieldExtractionEngine() {
     }
   }
 
+  const loadFieldSummaries = async () => {
+    try {
+      const response = await fetch(FIELD_SUMMARY_ENDPOINT)
+      if (!response.ok) return
+      const data = await response.json()
+      setFieldSummaries(data.rows || [])
+    } catch {
+      // Ignore in demo mode.
+    }
+  }
+
   useEffect(() => {
     loadUploads()
+    loadFieldSummaries()
   }, [])
 
   useEffect(() => {
@@ -64,6 +90,13 @@ function FieldExtractionEngine() {
   }, [filteredUploads.length, selectedIndex])
 
   const active = filteredUploads[selectedIndex]
+  const filteredSummaryRows = fieldSummaries.filter((row) => {
+    const matchesFolder = (row.folder || 'Other Documents') === folderFilter
+    const matchesSearch =
+      searchTerm.trim().length === 0 ||
+      row.filename.toLowerCase().includes(searchTerm.trim().toLowerCase())
+    return matchesFolder && matchesSearch
+  })
   const sizeMb = Math.max(
     0.3,
     ((active as UploadRecord | undefined)?.size ?? 0.3 * 1024 * 1024) /
@@ -146,6 +179,7 @@ function FieldExtractionEngine() {
     try {
       const [, backendFields] = await Promise.all([ocrPromise, extractPromise, progressPromise])
       setFields(mapBackendFields(backendFields))
+      loadFieldSummaries()
       setIsComplete(true)
     } catch {
       setFields([{ label: 'Status', value: 'OCR failed. Re-upload the file.' }])
@@ -162,7 +196,7 @@ function FieldExtractionEngine() {
             <img src={logoAIsquared} alt="" />
           </div>
           <div className="extract-brand-text">
-            <span className="extract-brand-title">AI²</span>
+            <span className="extract-brand-title">AIÂ²</span>
             <span className="extract-brand-subtitle">AI-Assisted Financial System</span>
           </div>
         </div>
@@ -240,11 +274,44 @@ function FieldExtractionEngine() {
         <section className="extract-panel">
           <div className="panel-title">
             <span className="pill">Primary</span>
-            <h3>Extracted Fields</h3>
+            <h3>Extracted Fields by File</h3>
+          </div>
+          <div className="fields-summary-shell">
+            {filteredSummaryRows.length === 0 ? (
+              <div className="empty-fields">No extracted field summaries yet.</div>
+            ) : (
+              <div className="fields-summary-table">
+                <div className="fields-summary-row fields-summary-head">
+                  <span>File</span>
+                  <span>Document Type</span>
+                  <span>Vendor</span>
+                  <span>Date</span>
+                  <span>Amount</span>
+                  <span>Reference</span>
+                </div>
+                {filteredSummaryRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`fields-summary-row ${
+                      row.id === active?.id ? 'active' : ''
+                    }`}
+                  >
+                    <span title={row.filename}>{row.filename}</span>
+                    <span>{row.document_type || 'Unclassified'}</span>
+                    <span>{row.vendor || 'Unknown'}</span>
+                    <span>{row.document_date || 'Not found'}</span>
+                    <span>{row.amount || 'Not found'}</span>
+                    <span>{row.reference || 'Not found'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <div className="fields-grid">
             {fields.length === 0 ? (
-              <div className="empty-fields">No extracted fields yet.</div>
+              <div className="empty-fields">
+                Choose and extract a file to preview its field details.
+              </div>
             ) : (
               fields.map((field) => (
                 <div key={field.label}>
@@ -284,7 +351,7 @@ function FieldExtractionEngine() {
                     setIsMaximized(false)
                   }}
                 >
-                  ×
+                  Ã—
                 </button>
               </div>
             </div>
