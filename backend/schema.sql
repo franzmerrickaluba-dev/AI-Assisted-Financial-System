@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE IF NOT EXISTS document_uploads (
   id SERIAL PRIMARY KEY,
   filename TEXT NOT NULL,

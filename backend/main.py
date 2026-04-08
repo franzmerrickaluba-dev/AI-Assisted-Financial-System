@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import os
 import re
@@ -17,6 +17,7 @@ try:
 except Exception:  # noqa: BLE001
     psutil = None
 import psycopg
+from rag import router as rag_router
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -44,6 +45,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(rag_router, prefix="/api/rag", tags=["RAG"])
 
 @app.get("/system/load")
 def system_load() -> JSONResponse:
@@ -539,34 +541,6 @@ def get_fields(doc_id: int) -> list[dict[str, Any]]:
                 """,
                 (doc_id,),
             )
-            return cur.fetchall()
-
-
-def get_field_summaries() -> list[dict[str, Any]]:
-    query = """
-        SELECT
-            d.id,
-            d.filename,
-            d.folder,
-            d.created_at,
-            MAX(CASE WHEN f.field_name = 'Document Type'
-                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS document_type,
-            MAX(CASE WHEN f.field_name = 'Vendor'
-                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS vendor,
-            MAX(CASE WHEN f.field_name = 'Document Date'
-                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS document_date,
-            MAX(CASE WHEN f.field_name = 'Amount'
-                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS amount,
-            MAX(CASE WHEN f.field_name = 'Reference'
-                THEN COALESCE(NULLIF(f.corrected_value, ''), f.extracted_value) END) AS reference
-        FROM document_uploads d
-        LEFT JOIN extracted_fields f ON f.document_id = d.id
-        GROUP BY d.id, d.filename, d.folder, d.created_at
-        ORDER BY d.created_at DESC
-    """
-    with get_conn() as conn:
-        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
-            cur.execute(query)
             return cur.fetchall()
 
 
@@ -1223,11 +1197,6 @@ def extract_fields(payload: dict[str, Any]) -> JSONResponse:
 @app.get("/fields/{doc_id}")
 def fields(doc_id: int) -> JSONResponse:
     return JSONResponse(jsonable_encoder({"fields": get_fields(doc_id)}))
-
-
-@app.get("/fields-summary")
-def fields_summary() -> JSONResponse:
-    return JSONResponse(jsonable_encoder({"rows": get_field_summaries()}))
 
 
 @app.post("/fields/{doc_id}")
