@@ -1,0 +1,231 @@
+.loading {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: #eef3f9;
+  color: #1e4e9b;
+  position: relative;
+  overflow: hidden;
+}
+
+.loading-glow {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(120px);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.loading-glow-top {
+  width: 60%;
+  height: 60%;
+  top: -15%;
+  right: -10%;
+  background: rgba(30, 78, 155, 0.15);
+}
+
+.loading-glow-bottom {
+  width: 50%;
+  height: 50%;
+  bottom: -10%;
+  left: -10%;
+  background: rgba(127, 175, 254, 0.2);
+}
+
+.loading-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  max-width: 420px;
+  width: 100%;
+  text-align: center;
+  z-index: 1;
+}
+
+.loading-illustration {
+  width: 260px;
+  height: 190px;
+  display: grid;
+  place-items: center;
+  color: #1e4e9b;
+}
+
+.loading-illustration svg {
+  width: 100%;
+  height: 100%;
+}
+
+.car-body {
+  animation: car-idle 0.5s ease-in-out infinite;
+}
+
+.fuel-can {
+  fill: #1e4e9b;
+  stroke: #f8fbff;
+  animation: fuel-pour 2.5s ease-in-out infinite;
+  transform-origin: 150px 90px;
+}
+
+.fuel-can rect,
+.fuel-can path {
+  fill: #1e4e9b;
+}
+
+.fuel-can path[fill='none'] {
+  stroke: #fff;
+}
+
+.energy-flow {
+  stroke: #7faffe;
+  stroke-dasharray: 10 30;
+  animation: energy-flow 1.5s linear infinite;
+}
+
+.loading-text h1 {
+  margin: 0;
+  font-size: 34px;
+  letter-spacing: 0.1em;
+  color: #1e4e9b;
+}
+
+.loading-text p {
+  margin: 8px 0 0;
+  color: #4e5e78;
+  font-weight: 500;
+}
+
+.loading-card {
+  width: 100%;
+  display: flex;
+  gap: 16px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(25, 67, 140, 0.18);
+  box-shadow:
+    rgba(18, 52, 108, 0.12) 0 22px 44px -26px,
+    rgba(18, 52, 108, 0.16) 0 16px 24px -18px;
+  text-align: left;
+  color: #1f2a44;
+}
+
+.loading-card-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(127, 175, 254, 0.2);
+  color: #1e4e9b;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
+
+.loading-card-title {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #1e4e9b;
+  font-weight: 700;
+}
+
+.loading-card-body {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #4e5e78;
+}
+
+.loading-progress {
+  position: relative;
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  z-index: 1;
+}
+
+.loading-circle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 140px;
+}
+
+.loading-circle svg {
+  width: 140px;
+  height: 140px;
+  transform: rotate(-90deg);
+}
+
+.loading-track {
+  fill: none;
+  stroke: rgba(30, 78, 155, 0.12);
+  stroke-width: 10;
+}
+
+.loading-indicator {
+  fill: none;
+  stroke: #1e4e9b;
+  stroke-width: 10;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s ease;
+}
+
+.loading-circle-label {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #4e5e78;
+  gap: 6px;
+}
+
+.loading-circle-label strong {
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  color: #1e4e9b;
+}
+
+@keyframes fuel-pour {
+  0%,
+  100% {
+    transform: rotate(0deg) translate(0, 0);
+  }
+  40%,
+  60% {
+    transform: rotate(-40deg) translate(-12px, -8px);
+  }
+}
+
+@keyframes car-idle {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes energy-flow {
+  0% {
+    stroke-dashoffset: 40;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
