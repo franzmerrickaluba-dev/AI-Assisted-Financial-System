@@ -13,6 +13,7 @@ import DocumentClassification from './pages/features/document-processing/documen
 import ReviewCorrection from './pages/features/document-processing/reviewCorrection'
 import ChatInterface from './pages/features/ai-assistant/chatInterface'
 import MismatchChecks from './pages/features/workflow-and-exception-detection/mismatch_checks'
+import RoleBasedAccess from './pages/features/governance-and-security/roleBasedAccess'
 
 const LOADING_DURATION_MS = 600
 
@@ -72,6 +73,7 @@ function RoutedApp() {
       <Route path="/features/review-correction" element={<ReviewCorrection />} />
       <Route path="/features/mismatch-checks" element={<MismatchChecks />} />
       <Route path="/features/ai-assistant/chat" element={<ChatInterface />} />
+      <Route path="/features/role-based-access" element={<RoleBasedAccess />} />
       <Route path="/register" element={<RegistrationPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/loading" element={<LoadingPage />} />

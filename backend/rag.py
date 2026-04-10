@@ -1,79 +1,299 @@
 import os
 import re
-from fastapi import APIRouter, Request
-from dotenv import load_dotenv
+from datetime import datetime
 
-from langchain_openai import ChatOpenAI
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_postgres.vectorstores import PGVector
-from langchain_community.tools.tavily_search import TavilySearchResults
-from langchain.agents import create_agent
-from langchain_core.tools import Tool
-from langchain_core.prompts import ChatPromptTemplate
+import psycopg
+from dotenv import load_dotenv
+from fastapi import APIRouter, Request
+from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.tools import Tool
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_openai import ChatOpenAI
+from langchain_postgres.vectorstores import PGVector
+
+try:
+    from langchain_community.tools import TavilySearchResults
+except ImportError:
+    from langchain_community.tools.tavily_search import TavilySearchResults
+
+try:
+    from langchain.agents import create_agent
+
+    USE_LEGACY_AGENT = False
+except ImportError:
+    from langchain.agents import AgentType, initialize_agent
+
+    USE_LEGACY_AGENT = True
 
 load_dotenv()
 
 router = APIRouter()
+COLLECTION_NAME = "rag_documents"
 
-# Postgres DB connection string for PGVector
-connection_str = f"postgresql+psycopg://{os.getenv('DB_USER', 'postgres')}:{os.getenv('DB_PASSWORD', '1234')}@{os.getenv('DB_HOST', 'localhost')}:{int(os.getenv('DB_PORT', '5432'))}/{os.getenv('DB_NAME', 'aisquared_db')}"
-
-# 🧠 Brain Configuration
-embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-
-db = PGVector(
-    embeddings=embeddings,
-    collection_name="rag_documents",
-    connection=connection_str,
-    use_jsonb=True,
+connection_str = (
+    f"postgresql+psycopg://{os.getenv('DB_USER', 'postgres')}:"
+    f"{os.getenv('DB_PASSWORD', '1234')}@{os.getenv('DB_HOST', 'localhost')}:"
+    f"{int(os.getenv('DB_PORT', '5432'))}/{os.getenv('DB_NAME', 'aisquared_db')}"
 )
 
-# Increased 'k' to 5 to pull more context during the search phase
-retriever = db.as_retriever(search_kwargs={"k": 5})
-
-llm = ChatOpenAI(
-    model="meta-llama/llama-3.1-8b-instruct", 
-    openai_api_key=os.getenv("OPENROUTER_API_KEY"),
-    openai_api_base="https://openrouter.ai/api/v1",
-    temperature=0,
-    max_tokens=300 
-)
-
-# 🔍 Multi-Query Generator for Financial Context
 query_gen_prompt = ChatPromptTemplate.from_template(
-    "Rewrite the following question into 3 targeted search queries to find information about financial vouchers, invoices, and payments: {question}"
+    "Rewrite the following question into 3 targeted search queries to find information "
+    "about financial vouchers, invoices, and payments: {question}"
 )
-query_generator = query_gen_prompt | llm | StrOutputParser()
 
-# 🛠️ Financial Document Search
+_embeddings = None
+_vector_store = None
+_retriever = None
+_llm = None
+_query_generator = None
+_agent = None
+
+
+def _get_db_config() -> dict[str, object]:
+    return {
+        "dbname": os.getenv("DB_NAME", "aisquared_db"),
+        "user": os.getenv("DB_USER", "postgres"),
+        "password": os.getenv("DB_PASSWORD", "1234"),
+        "host": os.getenv("DB_HOST", "localhost"),
+        "port": int(os.getenv("DB_PORT", "5432")),
+    }
+
+
+def _require_openrouter_api_key() -> str:
+    key = os.getenv("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError(
+            "Missing OPENROUTER_API_KEY. Set it in your environment or .env file before using /api/rag/chat."
+        )
+    return key
+
+
+def _get_vector_store():
+    global _embeddings, _vector_store
+    if _vector_store is None:
+        _embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+        _vector_store = PGVector(
+            embeddings=_embeddings,
+            collection_name=COLLECTION_NAME,
+            connection=connection_str,
+            use_jsonb=True,
+        )
+    return _vector_store
+
+
+def _get_retriever():
+    global _retriever
+    if _retriever is None:
+        _retriever = _get_vector_store().as_retriever(search_kwargs={"k": 5})
+    return _retriever
+
+
+def _get_llm():
+    global _llm
+    if _llm is None:
+        _llm = ChatOpenAI(
+            model="meta-llama/llama-3.1-8b-instruct",
+            openai_api_key=_require_openrouter_api_key(),
+            openai_api_base="https://openrouter.ai/api/v1",
+            temperature=0,
+            max_tokens=300,
+        )
+    return _llm
+
+
+def _get_query_generator():
+    global _query_generator
+    if _query_generator is None:
+        _query_generator = query_gen_prompt | _get_llm() | StrOutputParser()
+    return _query_generator
+
+
+def _coalesced_field_value(field: dict) -> str:
+    corrected = str(field.get("corrected_value") or "").strip()
+    extracted = str(field.get("extracted_value") or "").strip()
+    return corrected or extracted
+
+
+def _build_document_text(filename: str, ocr_text: str | None, fields: list[dict] | None) -> str:
+    sections = [f"Filename: {filename}"]
+
+    if fields:
+        field_lines = []
+        for field in fields:
+            name = str(field.get("field_name") or "").strip()
+            if not name:
+                continue
+            value = _coalesced_field_value(field)
+            if value:
+                field_lines.append(f"{name}: {value}")
+        if field_lines:
+            sections.append("Extracted Fields:\n" + "\n".join(field_lines))
+
+    cleaned_ocr = (ocr_text or "").strip()
+    if cleaned_ocr:
+        sections.append("OCR Text:\n" + cleaned_ocr)
+
+    return "\n\n".join(sections)
+
+
+def ingest_document_for_rag(
+    doc_id: int,
+    filename: str,
+    ocr_text: str | None,
+    fields: list[dict] | None = None,
+    folder: str | None = None,
+    created_at: datetime | str | None = None,
+) -> None:
+    text = _build_document_text(filename, ocr_text, fields)
+    if not text.strip():
+        return
+
+    created_at_text = ""
+    if isinstance(created_at, datetime):
+        created_at_text = created_at.isoformat()
+    elif created_at is not None:
+        created_at_text = str(created_at)
+
+    metadata = {
+        "source": filename,
+        "doc_id": int(doc_id),
+        "filename": filename,
+        "folder": folder or "",
+        "created_at": created_at_text,
+    }
+
+    vector_store = _get_vector_store()
+    try:
+        vector_store.delete(filter={"doc_id": int(doc_id)})
+    except Exception:
+        # Keep indexing resilient even if delete-by-filter is unsupported.
+        pass
+
+    vector_store.add_documents(
+        [Document(page_content=text, metadata=metadata)],
+        ids=[f"doc-{int(doc_id)}"],
+    )
+
+
+def _extract_query_terms(query: str) -> list[str]:
+    cleaned = re.sub(r"\s+", " ", query).strip()
+    if not cleaned:
+        return []
+    tokens = [tok for tok in re.findall(r"[A-Za-z0-9./-]+", cleaned) if len(tok) >= 3]
+
+    unique = [cleaned]
+    for token in tokens:
+        if token.lower() not in {item.lower() for item in unique}:
+            unique.append(token)
+        if len(unique) >= 8:
+            break
+    return unique
+
+
+def _search_structured_financial_records(query: str, limit: int = 5) -> list[str]:
+    terms = _extract_query_terms(query)
+    if not terms:
+        return []
+
+    patterns = [f"%{term}%" for term in terms]
+    sql = """
+        SELECT
+            d.id,
+            d.filename,
+            d.folder,
+            d.created_at,
+            STRING_AGG(
+                DISTINCT CASE
+                    WHEN ef.field_name IS NOT NULL
+                    THEN ef.field_name || ': ' || COALESCE(NULLIF(ef.corrected_value, ''), NULLIF(ef.extracted_value, ''), '')
+                    ELSE NULL
+                END,
+                ' | '
+            ) AS field_summary
+        FROM document_uploads d
+        LEFT JOIN extracted_fields ef ON ef.document_id = d.id
+        WHERE d.filename ILIKE ANY(%s)
+            OR COALESCE(d.ocr_text, '') ILIKE ANY(%s)
+            OR EXISTS (
+                SELECT 1
+                FROM extracted_fields x
+                WHERE x.document_id = d.id
+                  AND COALESCE(NULLIF(x.corrected_value, ''), NULLIF(x.extracted_value, ''), '') ILIKE ANY(%s)
+            )
+        GROUP BY d.id, d.filename, d.folder, d.created_at
+        ORDER BY d.created_at DESC
+        LIMIT %s
+    """
+
+    try:
+        with psycopg.connect(**_get_db_config()) as conn:
+            with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+                cur.execute(sql, (patterns, patterns, patterns, limit))
+                rows = cur.fetchall()
+    except Exception:
+        return []
+
+    results = []
+    for row in rows:
+        filename = row.get("filename") or "Unknown"
+        doc_id = row.get("id")
+        folder = row.get("folder") or "Uncategorized"
+        created_at = row.get("created_at")
+        summary = (row.get("field_summary") or "").strip() or "No extracted fields"
+        results.append(
+            f"[DB:{filename}] doc_id={doc_id} | folder={folder} | created_at={created_at} | {summary}"
+        )
+    return results
+
+
 def financial_document_search(query: str):
-    raw_queries = query_generator.invoke({"question": query})
-    queries = [query] + [q.strip() for q in raw_queries.split("\n") if q.strip()]
+    queries = [query]
+    try:
+        raw_queries = _get_query_generator().invoke({"question": query})
+        generated = [q.strip() for q in raw_queries.split("\n") if q.strip()]
+        queries.extend(generated)
+    except Exception:
+        # Fall back to the user's query if query expansion is unavailable.
+        pass
 
-    all_docs = []
-    for q in queries:
-        all_docs.extend(retriever.invoke(q))
-
-    unique_content = []
+    all_results = []
     seen = set()
-    for d in all_docs:
-        if d.page_content not in seen:
-            source = os.path.basename(d.metadata.get("source", "Unknown Source"))
-            unique_content.append(f"[{source}] {d.page_content}")
-            seen.add(d.page_content)
 
-    return "\n\n".join(unique_content[:5]) if unique_content else "No financial records found in the database."
+    try:
+        retriever = _get_retriever()
+        for q in queries:
+            for doc in retriever.invoke(q):
+                content = doc.page_content.strip()
+                if not content or content in seen:
+                    continue
+                source = os.path.basename(doc.metadata.get("source", "Unknown Source"))
+                all_results.append(f"[{source}] {content}")
+                seen.add(content)
+    except Exception:
+        pass
+
+    for q in queries:
+        for item in _search_structured_financial_records(q, limit=5):
+            if item in seen:
+                continue
+            all_results.append(item)
+            seen.add(item)
+
+    return (
+        "\n\n".join(all_results[:8])
+        if all_results
+        else "No financial records found in the vector index or PostgreSQL document tables."
+    )
+
 
 financial_search_tool = Tool(
     name="Financial_Document_Search",
     func=financial_document_search,
-    description="Use this tool FIRST to search for details inside uploaded vouchers, invoices, and payment documents."
+    description="Use this tool FIRST to search details in uploaded vouchers, invoices, and payment documents."
 )
 
-tools = [TavilySearchResults(k=2), financial_search_tool]
-
-# 🚀 Accounting Assistant System Prompt
 system_prompt = (
     "You are Dea, a highly capable Accounting Assistant integrated into an AI-Assisted Financial OCR System. "
     "Your primary responsibility is to answer questions regarding payment vouchers, invoices, and internal financial documents. "
@@ -87,14 +307,47 @@ system_prompt = (
     "\n6. PERSONA: Be professional, strict with numbers, helpful, and concise. Never hallucinate financial figures."
 )
 
-agent = create_agent(model=llm, tools=tools, system_prompt=system_prompt)
+
+def _get_agent():
+    global _agent
+    if _agent is not None:
+        return _agent
+
+    tools = [financial_search_tool]
+    try:
+        tools.insert(0, TavilySearchResults(k=2))
+    except Exception:
+        pass
+
+    llm = _get_llm()
+    if USE_LEGACY_AGENT:
+        _agent = initialize_agent(
+            tools=tools,
+            llm=llm,
+            agent=AgentType.ZERO_SHOT_REACT_DESCRIPTION,
+            agent_kwargs={"prefix": system_prompt},
+            verbose=False,
+        )
+    else:
+        _agent = create_agent(model=llm, tools=tools, system_prompt=system_prompt)
+    return _agent
+
 
 @router.post("/chat")
 async def chat(request: Request):
     try:
         data = await request.json()
-        user_input = data.get("text")
-        response = agent.invoke({"messages": [{"role": "user", "content": user_input}]})
-        return {"answer": response["messages"][-1].content}
+        user_input = (data.get("text") or "").strip()
+        if not user_input:
+            return {"answer": "Please provide a question in the 'text' field."}
+
+        agent = _get_agent()
+        if USE_LEGACY_AGENT:
+            response = agent.invoke({"input": user_input})
+            answer = response.get("output") if isinstance(response, dict) else str(response)
+        else:
+            response = agent.invoke({"messages": [{"role": "user", "content": user_input}]})
+            answer = response["messages"][-1].content
+        return {"answer": answer}
     except Exception as e:
         return {"answer": f"Technical snag, Master Jethro: {str(e)}"}

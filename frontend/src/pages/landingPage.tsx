@@ -1,4 +1,4 @@
-ï»¿import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import logoAIsquared from '../assets/AI_assisted_Logo.png'
 import './landingPage.css'
 
@@ -59,11 +59,11 @@ function LandingPage({ onSignUp, onLogIn }: LandingPageProps) {
 
         <aside className="hero-carousel" aria-label="Showcase">
           <button className="carousel-arrow left" type="button" aria-label="Previous slide">
-            â€¹
+            ‹
           </button>
           <div className="carousel-screen"></div>
           <button className="carousel-arrow right" type="button" aria-label="Next slide">
-            â€º
+            ›
           </button>
         </aside>
       </section>
@@ -99,7 +99,7 @@ function LandingPage({ onSignUp, onLogIn }: LandingPageProps) {
       </section>
 
       <footer className="footer">
-        <p>Footer Â· Privacy Â· Terms Â· Contact</p>
+        <p>Footer · Privacy · Terms · Contact</p>
       </footer>
     </main>
   )

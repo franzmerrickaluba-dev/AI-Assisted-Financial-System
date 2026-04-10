@@ -17,7 +17,7 @@ try:
 except Exception:  # noqa: BLE001
     psutil = None
 import psycopg
-from rag import router as rag_router
+from rag import ingest_document_for_rag, router as rag_router
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -58,6 +58,28 @@ def system_load() -> JSONResponse:
 
 def get_conn():
     return psycopg.connect(**DB_CONFIG)
+
+
+def _index_document_in_rag(
+    doc_id: int,
+    filename: str,
+    ocr_text: str | None,
+    fields: list[dict[str, Any]] | None,
+    folder: str | None = None,
+    created_at: datetime | str | None = None,
+) -> None:
+    try:
+        ingest_document_for_rag(
+            doc_id=doc_id,
+            filename=filename,
+            ocr_text=ocr_text,
+            fields=fields,
+            folder=folder,
+            created_at=created_at,
+        )
+    except Exception as exc:  # noqa: BLE001
+        # Keep OCR/extraction endpoints responsive even if indexing fails.
+        print(f"[RAG index warning] doc_id={doc_id}: {exc}")
 
 
 def init_db() -> None:
@@ -189,6 +211,14 @@ def save_document(
         conn.commit()
     upsert_extracted_fields(row["id"], extracted_fields)
     upsert_mismatch_check(row["id"], filename, extracted_fields)
+    _index_document_in_rag(
+        doc_id=row["id"],
+        filename=row["filename"],
+        ocr_text=ocr_text,
+        fields=extracted_fields,
+        folder=row.get("folder"),
+        created_at=row.get("created_at"),
+    )
     return row
 
 
@@ -213,7 +243,7 @@ def get_ocr_by_id(doc_id: int) -> dict[str, Any] | None:
         with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, filename, ocr_text
+                SELECT id, filename, ocr_text, folder, created_at
                 FROM document_uploads
                 WHERE id = %s
                 """,
@@ -1175,6 +1205,14 @@ def classify_all() -> JSONResponse:
                     "UPDATE document_uploads SET folder = %s WHERE id = %s",
                     (folder, row["id"]),
                 )
+                _index_document_in_rag(
+                    doc_id=row["id"],
+                    filename=row["filename"],
+                    ocr_text=row.get("ocr_text"),
+                    fields=extracted_fields,
+                    folder=folder,
+                    created_at=None,
+                )
         conn.commit()
     sync_all_mismatch_checks()
     return JSONResponse({"updated": len(rows)})
@@ -1191,6 +1229,14 @@ def extract_fields(payload: dict[str, Any]) -> JSONResponse:
     fields = extract_fields_from_text(row.get("ocr_text", ""))
     upsert_extracted_fields(int(doc_id), fields)
     upsert_mismatch_check(int(doc_id), row["filename"], fields)
+    _index_document_in_rag(
+        doc_id=int(doc_id),
+        filename=row["filename"],
+        ocr_text=row.get("ocr_text"),
+        fields=fields,
+        folder=row.get("folder"),
+        created_at=row.get("created_at"),
+    )
     return JSONResponse({"fields": fields})
 
 
@@ -1204,6 +1250,16 @@ def save_fields(doc_id: int, payload: dict[str, Any]) -> JSONResponse:
     updates = payload.get("fields", [])
     update_corrections(doc_id, updates)
     sync_mismatch_for_document(doc_id)
+    row = get_ocr_by_id(doc_id)
+    if row:
+        _index_document_in_rag(
+            doc_id=doc_id,
+            filename=row["filename"],
+            ocr_text=row.get("ocr_text"),
+            fields=get_fields(doc_id),
+            folder=row.get("folder"),
+            created_at=row.get("created_at"),
+        )
     return JSONResponse({"status": "saved"})
 
 

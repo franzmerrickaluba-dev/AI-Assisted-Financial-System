@@ -2,6 +2,7 @@
 
 .mismatch-checks {
   min-height: 100svh;
+  height: 100svh;
   background:
     radial-gradient(ellipse at bottom, #d8d0ff 0%, transparent 70%),
     radial-gradient(ellipse at top, #d8d0ff 0%, transparent 70%),
@@ -11,6 +12,24 @@
   font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco,
     Consolas, 'Liberation Mono', 'Courier New', monospace;
   overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.mismatch-checks::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.mismatch-checks::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mismatch-checks::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 2px solid transparent;
 }
 
 .mismatch-checks .material-symbols-outlined {
@@ -158,6 +177,21 @@
 .mismatch-content {
   margin-left: 0;
   padding: 28px 48px 96px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.mismatch-content::-webkit-scrollbar {
+  width: 10px;
+}
+
+.mismatch-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mismatch-content::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 2px solid transparent;
 }
 
 .mismatch-page-header {

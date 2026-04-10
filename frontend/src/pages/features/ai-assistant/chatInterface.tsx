@@ -12,6 +12,7 @@ type ChatMessage = {
 }
 
 function ChatInterface() {
+  const RAG_CHAT_ENDPOINT = 'http://localhost:8000/api/rag/chat'
   const [activeAction, setActiveAction] = useState<
     'optimize' | 'execute' | 'analyze' | null
   >(null)
@@ -30,17 +31,21 @@ function ChatInterface() {
   }
 
   const startProcessing = () => {
-    if (isProcessing) return
-
     setIsProcessing(true)
     setStep('optimize')
-    setTimeout(() => setStep('analyze'), 1200)
-    setTimeout(() => setStep('execute'), 2400)
-    setTimeout(() => {
-      setIsProcessing(false)
-      setStep('done')
-    }, 3600)
-    setTimeout(() => setStep('idle'), 5200)
+    const analyzeTimer = window.setTimeout(() => setStep('analyze'), 500)
+    const executeTimer = window.setTimeout(() => setStep('execute'), 1100)
+
+    return () => {
+      window.clearTimeout(analyzeTimer)
+      window.clearTimeout(executeTimer)
+    }
+  }
+
+  const stopProcessing = () => {
+    setIsProcessing(false)
+    setStep('done')
+    window.setTimeout(() => setStep('idle'), 1400)
   }
 
   const handleAnalyzeUpload = (event: ChangeEvent<HTMLInputElement>) => {
@@ -54,7 +59,9 @@ function ChatInterface() {
     event.target.value = ''
   }
 
-  const handleSend = () => {
+  const handleSend = async () => {
+    if (isProcessing) return
+
     const trimmedMessage = message.trim()
     if (!trimmedMessage) return
 
@@ -69,21 +76,55 @@ function ChatInterface() {
       },
     ])
     setMessage('')
-    startProcessing()
+    const stopTimers = startProcessing()
 
-    setTimeout(() => {
+    try {
+      const response = await fetch(RAG_CHAT_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ text: trimmedMessage }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`RAG request failed with status ${response.status}`)
+      }
+
+      const payload = (await response.json()) as { answer?: string }
+      const answer =
+        typeof payload.answer === 'string' && payload.answer.trim().length > 0
+          ? payload.answer.trim()
+          : 'I could not generate a response yet. Please try again.'
+
       setMessages((current) => [
         ...current,
         {
           id: nextId + 1,
           role: 'assistant',
-          title: 'AI² Assistant',
-          text:
-            'I reviewed that request and prepared a grounded response path. I can summarize the matched records, surface the supporting source files, and point you to the exact workflow page where you can act on it next.',
-          meta: 'Draft reply ready with sources',
+          title: 'AI2 Assistant',
+          text: answer,
+          meta: 'Response from financial RAG service',
         },
       ])
-    }, 3600)
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown connection issue'
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId + 1,
+          role: 'assistant',
+          title: 'AI2 Assistant',
+          text:
+            'I could not reach the RAG service. Please make sure the backend is running on port 8000 and try again.',
+          meta: `Error: ${errorMessage}`,
+        },
+      ])
+    } finally {
+      stopTimers()
+      stopProcessing()
+    }
   }
 
   return (
@@ -393,3 +434,4 @@ function ChatInterface() {
 }
 
 export default ChatInterface
+
