@@ -1,5 +1,6 @@
 import os
 import re
+import json
 from datetime import datetime
 
 import psycopg
@@ -49,6 +50,139 @@ _retriever = None
 _llm = None
 _query_generator = None
 _agent = None
+
+
+def _load_active_prompt_policies() -> list[dict]:
+    sql = """
+        SELECT policy_key, label, enabled, config_json
+        FROM prompt_policies
+        WHERE enabled = TRUE
+        ORDER BY id ASC
+    """
+    try:
+        with psycopg.connect(**_get_db_config()) as conn:
+            with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+                cur.execute(sql)
+                return cur.fetchall()
+    except Exception:
+        return []
+
+
+def _coerce_int(value: object, default: int) -> int:
+    try:
+        return int(value)
+    except Exception:
+        return default
+
+
+def _coerce_str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    output: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text:
+            output.append(text)
+    return output
+
+
+def _evaluate_prompt_policies(user_input: str) -> str | None:
+    active_policies = _load_active_prompt_policies()
+    if not active_policies:
+        return None
+
+    normalized_input = user_input.strip()
+    lowered_input = normalized_input.lower()
+
+    for policy in active_policies:
+        config = policy.get("config_json") or {}
+        if isinstance(config, str):
+            try:
+                config = json.loads(config)
+            except Exception:
+                config = {}
+        if not isinstance(config, dict):
+            config = {}
+
+        max_chars = _coerce_int(config.get("max_chars"), 0)
+        if max_chars > 0 and len(normalized_input) > max_chars:
+            return (
+                f"Prompt blocked by policy: message is too long "
+                f"({len(normalized_input)} chars, limit {max_chars})."
+            )
+
+        for term in _coerce_str_list(config.get("blocked_terms")):
+            if term.lower() in lowered_input:
+                return f'Prompt blocked by policy: disallowed phrase detected ("{term}").'
+
+        for pattern in _coerce_str_list(config.get("blocked_patterns")):
+            try:
+                if re.search(pattern, normalized_input):
+                    return "Prompt blocked by policy: unsafe pattern detected."
+            except re.error:
+                continue
+
+    return None
+
+
+def _content_to_text(content: object) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                text = str(item.get("text") or "").strip()
+                if text:
+                    parts.append(text)
+            elif isinstance(item, str):
+                text = item.strip()
+                if text:
+                    parts.append(text)
+        return "\n".join(parts).strip()
+    if isinstance(content, dict):
+        text = str(content.get("text") or "").strip()
+        if text:
+            return text
+    return str(content).strip()
+
+
+def _looks_like_tool_payload(text: str) -> bool:
+    lowered = text.lower()
+    return (
+        text.startswith("{")
+        and "financial_document_search" in lowered
+        and ("\"parameters\"" in lowered or "'parameters'" in lowered)
+    )
+
+
+def _extract_modern_agent_answer(response: dict, user_input: str) -> str:
+    messages = response.get("messages") or []
+    fallback_tool_text = ""
+
+    for message in reversed(messages):
+        message_type = str(getattr(message, "type", "")).lower()
+        text = _content_to_text(getattr(message, "content", None))
+        if not text:
+            continue
+
+        if message_type == "tool":
+            if not fallback_tool_text:
+                fallback_tool_text = text
+            continue
+
+        if _looks_like_tool_payload(text):
+            continue
+
+        return text
+
+    if fallback_tool_text:
+        return fallback_tool_text
+
+    # Final safety fallback if the model returned a raw tool call payload.
+    return financial_document_search(user_input)
 
 
 def _get_db_config() -> dict[str, object]:
@@ -340,6 +474,9 @@ async def chat(request: Request):
         user_input = (data.get("text") or "").strip()
         if not user_input:
             return {"answer": "Please provide a question in the 'text' field."}
+        policy_block = _evaluate_prompt_policies(user_input)
+        if policy_block:
+            return {"answer": policy_block, "blocked": True}
 
         agent = _get_agent()
         if USE_LEGACY_AGENT:
@@ -347,7 +484,7 @@ async def chat(request: Request):
             answer = response.get("output") if isinstance(response, dict) else str(response)
         else:
             response = agent.invoke({"messages": [{"role": "user", "content": user_input}]})
-            answer = response["messages"][-1].content
-        return {"answer": answer}
+            answer = _extract_modern_agent_answer(response, user_input)
+        return {"answer": answer, "blocked": False}
     except Exception as e:
-        return {"answer": f"Technical snag, Master Jethro: {str(e)}"}
+        return {"answer": f"Technical snag, Master Jethro: {str(e)}", "blocked": False}

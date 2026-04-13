@@ -1,7 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import logoAIsquared from '../assets/AI_assisted_Logo.png'
-import aiChatGif from '../assets/Aichatpreview.gif'
+import chatInterfacePreviewGif from '../assets/home-chat-interface-preview.gif'
+import promptPoliciesPreviewGif from '../assets/home-prompt-policies-preview.gif'
+import documentSearchPreviewGif from '../assets/home-document-search-preview.gif'
 import './homePage.css'
 
 function HomePage() {
@@ -108,7 +110,7 @@ function HomePage() {
               <div className="assistant-layout">
                 <div className="assistant-preview">
                   <div className="assistant-preview-card">
-                    <img src={aiChatGif} alt="AI Assistant UI preview" />
+                    <img src={chatInterfacePreviewGif} alt="AI Assistant UI preview" />
                   </div>
                 </div>
                 <div className="assistant-features">
@@ -165,7 +167,11 @@ function HomePage() {
               </p>
             </div>
             <div className="assistant-feature-media assistant-feature-media-chat-interface">
-              Photo/video preview
+              <img
+                className="assistant-feature-media-image"
+                src={chatInterfacePreviewGif}
+                alt="Chat Interface photo and video preview"
+              />
             </div>
           </div>
           <div
@@ -196,7 +202,11 @@ function HomePage() {
               </p>
             </div>
             <div className="assistant-feature-media assistant-feature-media-prompt-policies">
-              Photo/video preview
+              <img
+                className="assistant-feature-media-image"
+                src={promptPoliciesPreviewGif}
+                alt="Prompt Policies preview"
+              />
             </div>
           </div>
           <div
@@ -258,7 +268,11 @@ function HomePage() {
               </p>
             </div>
             <div className="assistant-feature-media assistant-feature-media-document-search">
-              Photo/video preview
+              <img
+                className="assistant-feature-media-image"
+                src={documentSearchPreviewGif}
+                alt="Document Search preview"
+              />
             </div>
           </div>
           <div

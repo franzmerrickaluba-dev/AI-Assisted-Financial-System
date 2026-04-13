@@ -1,5 +1,9 @@
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import logoAIsquared from '../assets/AI_assisted_Logo.png'
+import documentProcessingOverview from '../assets/landing-document-processing-overview.png'
+import documentIntakeUpload from '../assets/landing-document-intake-upload.png'
+import documentValidationDemo from '../assets/landing-document-validation-demo.gif'
 import './landingPage.css'
 
 type LandingPageProps = {
@@ -9,8 +13,25 @@ type LandingPageProps = {
 
 function LandingPage({ onSignUp, onLogIn }: LandingPageProps) {
   const navigate = useNavigate()
+  const [activeSlide, setActiveSlide] = useState(0)
   const handleSignUp = onSignUp ?? (() => navigate('/register'))
   const handleLogIn = onLogIn ?? (() => navigate('/login'))
+  const slides = [documentProcessingOverview, documentIntakeUpload, documentValidationDemo]
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setActiveSlide((current) => (current + 1) % slides.length)
+    }, 3200)
+    return () => window.clearInterval(timer)
+  }, [slides.length])
+
+  const showPreviousSlide = () => {
+    setActiveSlide((current) => (current - 1 + slides.length) % slides.length)
+  }
+
+  const showNextSlide = () => {
+    setActiveSlide((current) => (current + 1) % slides.length)
+  }
 
   return (
     <main className="landing">
@@ -51,19 +72,31 @@ function LandingPage({ onSignUp, onLogIn }: LandingPageProps) {
             of professionals.
           </p>
           <div className="cta-row">
-            <button className="btn solid" type="button">
+            <button className="btn solid" type="button" onClick={handleSignUp}>
               Get Started
             </button>
           </div>
         </div>
 
         <aside className="hero-carousel" aria-label="Showcase">
-          <button className="carousel-arrow left" type="button" aria-label="Previous slide">
-            ‹
+          <button
+            className="carousel-arrow left"
+            type="button"
+            aria-label="Previous slide"
+            onClick={showPreviousSlide}
+          >
+            {'<'}
           </button>
-          <div className="carousel-screen"></div>
-          <button className="carousel-arrow right" type="button" aria-label="Next slide">
-            ›
+          <div className="carousel-screen">
+            <img src={slides[activeSlide]} alt={`Product preview slide ${activeSlide + 1}`} />
+          </div>
+          <button
+            className="carousel-arrow right"
+            type="button"
+            aria-label="Next slide"
+            onClick={showNextSlide}
+          >
+            {'>'}
           </button>
         </aside>
       </section>
@@ -99,7 +132,7 @@ function LandingPage({ onSignUp, onLogIn }: LandingPageProps) {
       </section>
 
       <footer className="footer">
-        <p>Footer · Privacy · Terms · Contact</p>
+        <p>Footer Â· Privacy Â· Terms Â· Contact</p>
       </footer>
     </main>
   )

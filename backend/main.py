@@ -238,6 +238,278 @@ def list_uploads(folder: str | None, search: str | None) -> list[dict[str, Any]]
     return rows
 
 
+def search_documents(query: str | None, limit: int = 12) -> list[dict[str, Any]]:
+    trimmed_query = (query or "").strip()
+    search_term = f"%{trimmed_query}%" if trimmed_query else None
+    bounded_limit = max(1, min(limit, 50))
+    sql = """
+        SELECT
+            d.id,
+            d.filename,
+            d.folder,
+            d.created_at,
+            MAX(
+                CASE
+                    WHEN ef.field_name = 'Document Type'
+                    THEN COALESCE(NULLIF(ef.corrected_value, ''), ef.extracted_value)
+                END
+            ) AS document_type,
+            MAX(
+                CASE
+                    WHEN ef.field_name = 'Vendor'
+                    THEN COALESCE(NULLIF(ef.corrected_value, ''), ef.extracted_value)
+                END
+            ) AS vendor,
+            MAX(
+                CASE
+                    WHEN ef.field_name = 'Document Date'
+                    THEN COALESCE(NULLIF(ef.corrected_value, ''), ef.extracted_value)
+                END
+            ) AS document_date,
+            MAX(
+                CASE
+                    WHEN ef.field_name = 'Amount'
+                    THEN COALESCE(NULLIF(ef.corrected_value, ''), ef.extracted_value)
+                END
+            ) AS amount,
+            MAX(
+                CASE
+                    WHEN ef.field_name = 'Reference'
+                    THEN COALESCE(NULLIF(ef.corrected_value, ''), ef.extracted_value)
+                END
+            ) AS reference
+        FROM document_uploads d
+        LEFT JOIN extracted_fields ef
+          ON ef.document_id = d.id
+        WHERE (
+            %s::text IS NULL
+            OR d.filename ILIKE %s::text
+            OR COALESCE(d.folder, '') ILIKE %s::text
+            OR EXISTS (
+                SELECT 1
+                FROM extracted_fields ef_search
+                WHERE ef_search.document_id = d.id
+                  AND COALESCE(
+                    NULLIF(ef_search.corrected_value, ''),
+                    ef_search.extracted_value,
+                    ''
+                  ) ILIKE %s::text
+            )
+        )
+        GROUP BY d.id, d.filename, d.folder, d.created_at
+        ORDER BY d.created_at DESC
+        LIMIT %s
+    """
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                sql,
+                (search_term, search_term, search_term, search_term, bounded_limit),
+            )
+            rows = cur.fetchall()
+    return rows
+
+
+def _get_chat_thread_by_id(thread_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, title, created_at, updated_at
+                FROM chat_threads
+                WHERE id = %s
+                """,
+                (thread_id,),
+            )
+            thread = cur.fetchone()
+            if not thread:
+                return None
+
+            cur.execute(
+                """
+                SELECT order_index, role, title, text, meta
+                FROM chat_thread_messages
+                WHERE thread_id = %s
+                ORDER BY order_index ASC
+                """,
+                (thread_id,),
+            )
+            messages = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT order_index, file_name
+                FROM chat_thread_sources
+                WHERE thread_id = %s
+                ORDER BY order_index ASC
+                """,
+                (thread_id,),
+            )
+            sources = cur.fetchall()
+
+    return {
+        "id": thread["id"],
+        "title": thread["title"],
+        "created_at": thread["created_at"],
+        "updated_at": thread["updated_at"],
+        "messages": messages,
+        "uploaded_files": [item["file_name"] for item in sources],
+    }
+
+
+def list_chat_threads(limit: int = 20) -> list[dict[str, Any]]:
+    bounded_limit = max(1, min(limit, 100))
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id
+                FROM chat_threads
+                ORDER BY updated_at DESC, created_at DESC
+                LIMIT %s
+                """,
+                (bounded_limit,),
+            )
+            ids = [row["id"] for row in cur.fetchall()]
+
+    threads: list[dict[str, Any]] = []
+    for thread_id in ids:
+        thread = _get_chat_thread_by_id(thread_id)
+        if thread:
+            threads.append(thread)
+    return threads
+
+
+def upsert_chat_thread(payload: dict[str, Any]) -> dict[str, Any]:
+    title = str(payload.get("title") or "Untitled thread").strip() or "Untitled thread"
+    incoming_messages = payload.get("messages") or []
+    incoming_files = payload.get("uploaded_files") or []
+    thread_id = payload.get("id")
+
+    normalized_messages: list[dict[str, Any]] = []
+    for item in incoming_messages:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        role = str(item.get("role") or "assistant").strip().lower()
+        if not text:
+            continue
+        if role not in {"assistant", "user"}:
+            role = "assistant"
+        normalized_messages.append(
+            {
+                "role": role,
+                "title": str(item.get("title") or "").strip() or None,
+                "text": text,
+                "meta": str(item.get("meta") or "").strip() or None,
+            }
+        )
+
+    normalized_files = [
+        str(file_name).strip()
+        for file_name in incoming_files
+        if str(file_name).strip()
+    ]
+
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            resolved_id: int | None = None
+            if isinstance(thread_id, int):
+                cur.execute("SELECT id FROM chat_threads WHERE id = %s", (thread_id,))
+                existing = cur.fetchone()
+                if existing:
+                    resolved_id = existing["id"]
+
+            if resolved_id is None:
+                cur.execute(
+                    """
+                    INSERT INTO chat_threads (title, created_at, updated_at)
+                    VALUES (%s, NOW(), NOW())
+                    RETURNING id
+                    """,
+                    (title,),
+                )
+                resolved_id = cur.fetchone()["id"]
+            else:
+                cur.execute(
+                    """
+                    UPDATE chat_threads
+                    SET title = %s, updated_at = NOW()
+                    WHERE id = %s
+                    """,
+                    (title, resolved_id),
+                )
+                cur.execute("DELETE FROM chat_thread_messages WHERE thread_id = %s", (resolved_id,))
+                cur.execute("DELETE FROM chat_thread_sources WHERE thread_id = %s", (resolved_id,))
+
+            for index, message in enumerate(normalized_messages):
+                cur.execute(
+                    """
+                    INSERT INTO chat_thread_messages
+                    (thread_id, order_index, role, title, text, meta)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        resolved_id,
+                        index,
+                        message["role"],
+                        message["title"],
+                        message["text"],
+                        message["meta"],
+                    ),
+                )
+
+            for index, file_name in enumerate(normalized_files):
+                cur.execute(
+                    """
+                    INSERT INTO chat_thread_sources
+                    (thread_id, order_index, file_name)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (resolved_id, index, file_name),
+                )
+
+        conn.commit()
+
+    thread = _get_chat_thread_by_id(int(resolved_id))
+    if not thread:
+        raise HTTPException(status_code=500, detail="Unable to persist chat thread.")
+    return thread
+
+
+def get_prompt_policies() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, policy_key, label, enabled, config_json, updated_at
+                FROM prompt_policies
+                ORDER BY id ASC
+                """
+            )
+            return cur.fetchall()
+
+
+def toggle_prompt_policy(policy_key: str, enabled: bool) -> dict[str, Any] | None:
+    normalized_key = policy_key.strip()
+    if not normalized_key:
+        raise HTTPException(status_code=400, detail="Missing policy key.")
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                UPDATE prompt_policies
+                SET enabled = %s, updated_at = NOW()
+                WHERE policy_key = %s
+                RETURNING id, policy_key, label, enabled, config_json, updated_at
+                """,
+                (enabled, normalized_key),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return row
+
+
 def get_ocr_by_id(doc_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
@@ -1151,6 +1423,40 @@ async def ocr_from_upload(payload: dict[str, Any]) -> dict[str, Any]:
 def uploads(folder: str | None = None, search: str | None = None) -> JSONResponse:
     rows = list_uploads(folder, search)
     return JSONResponse(jsonable_encoder({"uploads": rows}))
+
+
+@app.get("/document-search")
+def document_search(query: str | None = None, limit: int = 12) -> JSONResponse:
+    rows = search_documents(query=query, limit=limit)
+    return JSONResponse(jsonable_encoder({"rows": rows}))
+
+
+@app.get("/chat-threads")
+def chat_threads(limit: int = 20) -> JSONResponse:
+    rows = list_chat_threads(limit=limit)
+    return JSONResponse(jsonable_encoder({"threads": rows}))
+
+
+@app.post("/chat-threads/upsert")
+def chat_threads_upsert(payload: dict[str, Any]) -> JSONResponse:
+    thread = upsert_chat_thread(payload)
+    return JSONResponse(jsonable_encoder({"thread": thread}))
+
+
+@app.get("/prompt-policies")
+def prompt_policies() -> JSONResponse:
+    rows = get_prompt_policies()
+    return JSONResponse(jsonable_encoder({"policies": rows}))
+
+
+@app.post("/prompt-policies/toggle")
+def prompt_policies_toggle(payload: dict[str, Any]) -> JSONResponse:
+    policy_key = str(payload.get("policy_key") or "default_guardrails")
+    enabled = bool(payload.get("enabled"))
+    row = toggle_prompt_policy(policy_key, enabled)
+    if not row:
+        raise HTTPException(status_code=404, detail="Prompt policy not found.")
+    return JSONResponse(jsonable_encoder({"policy": row}))
 
 
 @app.get("/mismatch-checks/queue")

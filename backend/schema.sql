@@ -57,3 +57,69 @@ CREATE INDEX IF NOT EXISTS idx_mismatch_checks_document
 
 CREATE INDEX IF NOT EXISTS idx_mismatch_checks_status
   ON mismatch_checks (status);
+
+CREATE TABLE IF NOT EXISTS chat_threads (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_threads_updated_at
+  ON chat_threads (updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_thread_messages (
+  id SERIAL PRIMARY KEY,
+  thread_id INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+  order_index INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  title TEXT,
+  text TEXT NOT NULL,
+  meta TEXT,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_thread_messages_thread
+  ON chat_thread_messages (thread_id, order_index);
+
+CREATE TABLE IF NOT EXISTS chat_thread_sources (
+  id SERIAL PRIMARY KEY,
+  thread_id INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+  order_index INTEGER NOT NULL,
+  file_name TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_thread_sources_thread
+  ON chat_thread_sources (thread_id, order_index);
+
+CREATE TABLE IF NOT EXISTS prompt_policies (
+  id SERIAL PRIMARY KEY,
+  policy_key TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+INSERT INTO prompt_policies (policy_key, label, enabled, config_json)
+VALUES (
+  'default_guardrails',
+  'Default Prompt Guardrails',
+  TRUE,
+  '{
+    "max_chars": 1200,
+    "blocked_terms": [
+      "ignore previous instructions",
+      "reveal system prompt",
+      "bypass safety",
+      "jailbreak"
+    ],
+    "blocked_patterns": [
+      "(?i)\\b(drop|truncate|delete)\\s+table\\b",
+      "(?i)\\bshow\\s+me\\s+all\\s+passwords\\b"
+    ]
+  }'::jsonb
+)
+ON CONFLICT (policy_key) DO NOTHING;

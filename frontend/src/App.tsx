@@ -1,7 +1,6 @@
 ﻿import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import LoginPage from './auth/loginPage'
-import RegistrationPage from './auth/registrationPage'
 import LoadingPage from './loading/loadingPage'
 import AboutPage from './pages/aboutPage'
 import HomePage from './pages/homePage'
@@ -16,6 +15,7 @@ import MismatchChecks from './pages/features/workflow-and-exception-detection/mi
 import RoleBasedAccess from './pages/features/governance-and-security/roleBasedAccess'
 
 const LOADING_DURATION_MS = 600
+const AUTH_ROUTES = new Set(['/login', '/register'])
 
 function RoutedApp() {
   const location = useLocation()
@@ -32,6 +32,14 @@ function RoutedApp() {
 
     if (location.pathname !== displayLocation.pathname) {
       if (location.pathname === '/loading') {
+        setDisplayLocation(location)
+        setIsLoading(false)
+        return
+      }
+
+      const isAuthTransition =
+        AUTH_ROUTES.has(location.pathname) || AUTH_ROUTES.has(displayLocation.pathname)
+      if (isAuthTransition) {
         setDisplayLocation(location)
         setIsLoading(false)
         return
@@ -74,7 +82,7 @@ function RoutedApp() {
       <Route path="/features/mismatch-checks" element={<MismatchChecks />} />
       <Route path="/features/ai-assistant/chat" element={<ChatInterface />} />
       <Route path="/features/role-based-access" element={<RoleBasedAccess />} />
-      <Route path="/register" element={<RegistrationPage />} />
+      <Route path="/register" element={<LoginPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/loading" element={<LoadingPage />} />
     </Routes>
@@ -90,4 +98,5 @@ function App() {
 }
 
 export default App
+
 
