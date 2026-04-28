@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import os
 import re
+import base64
+import hashlib
+import hmac
+import secrets
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -17,7 +21,17 @@ try:
 except Exception:  # noqa: BLE001
     psutil = None
 import psycopg
-from rag import ingest_document_for_rag, router as rag_router
+
+try:
+    from rag import ingest_document_for_rag, router as rag_router
+    RAG_IMPORT_ERROR: Exception | None = None
+except Exception as exc:  # noqa: BLE001
+    # Keep core OCR/queue endpoints available even if optional RAG stack fails.
+    rag_router = None
+    RAG_IMPORT_ERROR = exc
+
+    def ingest_document_for_rag(*args, **kwargs):  # type: ignore[no-redef]
+        raise RuntimeError(f"RAG module unavailable: {RAG_IMPORT_ERROR}")
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -45,7 +59,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(rag_router, prefix="/api/rag", tags=["RAG"])
+if rag_router is not None:
+    app.include_router(rag_router, prefix="/api/rag", tags=["RAG"])
+elif RAG_IMPORT_ERROR is not None:
+    print(f"[startup warning] RAG router disabled: {RAG_IMPORT_ERROR}")
 
 @app.get("/system/load")
 def system_load() -> JSONResponse:
@@ -58,6 +75,120 @@ def system_load() -> JSONResponse:
 
 def get_conn():
     return psycopg.connect(**DB_CONFIG)
+
+
+def _normalize_email(value: str) -> str:
+    return value.strip().lower()
+
+
+def _normalize_role(value: str | None) -> str:
+    role = (value or "").strip().lower()
+    if role == "admin":
+        return "admin"
+    return "employee"
+
+
+_JOB_TITLES = {
+    "Chief Executive Officer",
+    "Vice President",
+    "Operation Officer",
+    "Logistic Officer",
+    "Accounting Supervisor",
+    "Accounting Staff",
+    "IT Head",
+    "IT Senior",
+    "IT Junior",
+    "Purchasing Officer",
+    "Operation Staff",
+    "Logistic Staff",
+    "Security Staff",
+    "Utility Personnel",
+    "Caretaker",
+}
+_JOB_TITLE_LOOKUP = {title.lower(): title for title in _JOB_TITLES}
+
+
+def _normalize_job_title(value: str | None) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return "Operation Staff"
+    normalized = _JOB_TITLE_LOOKUP.get(raw.lower())
+    if normalized:
+        return normalized
+    return "Operation Staff"
+
+
+def _hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
+    return f"pbkdf2_sha256${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
+
+
+def _verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        algorithm, salt_b64, digest_b64 = stored_hash.split("$", 2)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        salt = base64.b64decode(salt_b64.encode())
+        expected = base64.b64decode(digest_b64.encode())
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def _get_user_by_email(email: str) -> dict[str, Any] | None:
+    normalized = _normalize_email(email)
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, full_name, email, password_hash, role, job_title, created_at, updated_at
+                FROM users
+                WHERE LOWER(email) = %s
+                LIMIT 1
+                """,
+                (normalized,),
+            )
+            return cur.fetchone()
+
+
+def _serialize_user(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["full_name"],
+        "email": row["email"],
+        "role": row["role"],
+        "job_title": row.get("job_title") or "",
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _create_user_account(
+    name: str,
+    email: str,
+    password: str,
+    role: str,
+    job_title: str,
+) -> dict[str, Any]:
+    normalized_email = _normalize_email(email)
+    normalized_role = _normalize_role(role)
+    normalized_job_title = _normalize_job_title(job_title)
+    password_hash = _hash_password(password)
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                INSERT INTO users (full_name, email, password_hash, role, job_title)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, full_name, email, role, job_title, created_at, updated_at
+                """,
+                (name.strip(), normalized_email, password_hash, normalized_role, normalized_job_title),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return row
 
 
 def _index_document_in_rag(
@@ -211,6 +342,7 @@ def save_document(
         conn.commit()
     upsert_extracted_fields(row["id"], extracted_fields)
     upsert_mismatch_check(row["id"], filename, extracted_fields)
+    upsert_missing_field_alert(row["id"], extracted_fields)
     _index_document_in_rag(
         doc_id=row["id"],
         filename=row["filename"],
@@ -1376,10 +1508,331 @@ def update_mismatch_status(mismatch_id: int, status: str, notes: str | None = No
     return get_mismatch_detail(mismatch_id)
 
 
+MISSING_ALERT_REQUIRED_FIELDS = [
+    "Document Type",
+    "Vendor",
+    "Document Date",
+    "Amount",
+    "Reference",
+]
+
+
+def _is_missing_field_value(field_name: str, value: str | None) -> bool:
+    normalized = (value or "").strip()
+    if not normalized:
+        return True
+
+    upper = normalized.upper()
+    if upper in {"NOT FOUND", "UNKNOWN", "N/A", "NA", "NONE", "NULL", "-", "--"}:
+        return True
+    if field_name == "Document Type" and upper == "UNCLASSIFIED":
+        return True
+    if field_name == "Amount" and _parse_amount(normalized) is None:
+        return True
+    return False
+
+
+def _missing_field_priority(missing_count: int) -> str:
+    if missing_count >= 3:
+        return "High"
+    if missing_count >= 2:
+        return "Medium"
+    return "Low"
+
+
+def _missing_field_suggested_source(missing_fields: list[str]) -> str:
+    if "Reference" in missing_fields:
+        return "Document header or voucher number block"
+    if "Amount" in missing_fields:
+        return "Total/amount section and footer amount line"
+    if "Vendor" in missing_fields:
+        return "Vendor master and document letterhead"
+    if "Document Date" in missing_fields:
+        return "Header date line near the document title"
+    return "OCR text and extracted metadata review"
+
+
+def _missing_field_snapshot(doc_id: int) -> dict[str, Any] | None:
+    row = get_ocr_by_id(doc_id)
+    if not row:
+        return None
+
+    fields = get_fields(doc_id)
+    if not fields:
+        fields = extract_fields_from_text(row.get("ocr_text", ""))
+        upsert_extracted_fields(doc_id, fields)
+
+    field_map = _coalesced_field_map(fields)
+    missing_fields = [
+        field_name
+        for field_name in MISSING_ALERT_REQUIRED_FIELDS
+        if _is_missing_field_value(field_name, field_map.get(field_name))
+    ]
+    reference = (field_map.get("Reference") or "").strip()
+    label = reference if not _is_missing_field_value("Reference", reference) else row["filename"]
+    vendor = field_map.get("Vendor") or "Unknown"
+
+    confidence_values = [
+        float(item.get("confidence"))
+        for item in fields
+        if item.get("confidence") is not None
+    ]
+    confidence = (
+        round(sum(confidence_values) / len(confidence_values), 4)
+        if confidence_values
+        else 0.0
+    )
+
+    return {
+        "document": row,
+        "fields": fields,
+        "field_map": field_map,
+        "missing_fields": missing_fields,
+        "missing_count": len(missing_fields),
+        "priority": _missing_field_priority(len(missing_fields)),
+        "suggested_source": _missing_field_suggested_source(missing_fields),
+        "confidence": confidence,
+        "label": label,
+        "vendor": vendor,
+    }
+
+
+def upsert_missing_field_alert(doc_id: int, fields: list[dict[str, Any]]) -> None:
+    field_map = _coalesced_field_map(fields)
+    missing_fields = [
+        field_name
+        for field_name in MISSING_ALERT_REQUIRED_FIELDS
+        if _is_missing_field_value(field_name, field_map.get(field_name))
+    ]
+    has_missing = len(missing_fields) > 0
+    default_status = "OPEN" if has_missing else "RESOLVED"
+    default_active = has_missing
+    default_notes = (
+        "Missing fields detected from extracted values."
+        if has_missing
+        else "All required fields are available."
+    )
+
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT status, notes
+                FROM missing_field_alerts
+                WHERE document_id = %s
+                """,
+                (doc_id,),
+            )
+            existing = cur.fetchone()
+
+            status = default_status
+            is_active = default_active
+            notes = default_notes
+
+            if existing:
+                current_status = (existing.get("status") or "").strip().upper()
+                if has_missing and current_status in {"IN_REVIEW", "RESOLVED"}:
+                    status = current_status
+                    is_active = current_status != "RESOLVED"
+                if existing.get("notes"):
+                    notes = existing["notes"]
+
+            cur.execute(
+                """
+                INSERT INTO missing_field_alerts (
+                    document_id,
+                    status,
+                    notes,
+                    is_active,
+                    updated_at
+                )
+                VALUES (%s, %s, %s, %s, NOW())
+                ON CONFLICT (document_id) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    notes = EXCLUDED.notes,
+                    is_active = EXCLUDED.is_active,
+                    updated_at = NOW()
+                """,
+                (doc_id, status, notes, is_active),
+            )
+        conn.commit()
+
+
+def sync_missing_field_alert_for_document(doc_id: int) -> None:
+    row = get_ocr_by_id(doc_id)
+    if not row:
+        return
+    fields = get_fields(doc_id)
+    if not fields:
+        fields = extract_fields_from_text(row.get("ocr_text", ""))
+        upsert_extracted_fields(doc_id, fields)
+    upsert_missing_field_alert(doc_id, fields)
+
+
+def sync_all_missing_field_alerts() -> int:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute("SELECT id FROM document_uploads ORDER BY created_at DESC")
+            rows = cur.fetchall()
+    for row in rows:
+        sync_missing_field_alert_for_document(row["id"])
+    return len(rows)
+
+
+def get_missing_field_alert_queue() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT
+                    a.id,
+                    a.document_id,
+                    a.status,
+                    a.notes,
+                    a.is_active,
+                    a.created_at,
+                    a.updated_at
+                FROM missing_field_alerts a
+                ORDER BY a.updated_at DESC, a.created_at DESC
+                LIMIT 20
+                """
+            )
+            alert_rows = cur.fetchall()
+
+    queue: list[dict[str, Any]] = []
+    for alert in alert_rows:
+        snapshot = _missing_field_snapshot(alert["document_id"])
+        if not snapshot:
+            continue
+        queue.append(
+            {
+                "id": alert["id"],
+                "document_id": alert["document_id"],
+                "label": snapshot["label"],
+                "vendor": snapshot["vendor"],
+                "received_at": snapshot["document"].get("created_at"),
+                "priority": snapshot["priority"],
+                "status": alert["status"],
+                "confidence": snapshot["confidence"],
+                "missing_fields": snapshot["missing_fields"],
+                "missing_count": snapshot["missing_count"],
+                "suggested_source": snapshot["suggested_source"],
+                "notes": alert.get("notes"),
+                "active": alert["is_active"],
+            }
+        )
+    return queue
+
+
+def get_missing_field_alert_detail(alert_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, document_id, status, notes, is_active, created_at, updated_at
+                FROM missing_field_alerts
+                WHERE id = %s
+                """,
+                (alert_id,),
+            )
+            alert = cur.fetchone()
+    if not alert:
+        return None
+
+    snapshot = _missing_field_snapshot(alert["document_id"])
+    if not snapshot:
+        return None
+
+    document = snapshot["document"]
+    return {
+        "alert": {
+            "id": alert["id"],
+            "document_id": alert["document_id"],
+            "label": snapshot["label"],
+            "vendor": snapshot["vendor"],
+            "priority": snapshot["priority"],
+            "status": alert["status"],
+            "confidence": snapshot["confidence"],
+            "missing_fields": snapshot["missing_fields"],
+            "missing_count": snapshot["missing_count"],
+            "suggested_source": snapshot["suggested_source"],
+            "notes": alert.get("notes"),
+            "active": alert["is_active"],
+            "created_at": alert["created_at"],
+            "updated_at": alert["updated_at"],
+        },
+        "document": {
+            "id": document["id"],
+            "filename": document["filename"],
+            "folder": document.get("folder"),
+            "created_at": document.get("created_at"),
+        },
+        "document_fields": snapshot["fields"],
+    }
+
+
+def get_missing_field_alert_by_document(doc_id: int) -> dict[str, Any] | None:
+    sync_missing_field_alert_for_document(doc_id)
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                "SELECT id FROM missing_field_alerts WHERE document_id = %s",
+                (doc_id,),
+            )
+            row = cur.fetchone()
+    if not row:
+        return None
+    return get_missing_field_alert_detail(row["id"])
+
+
+def update_missing_field_alert_status(
+    alert_id: int, status: str, notes: str | None = None
+) -> dict[str, Any] | None:
+    normalized = status.strip().upper()
+    allowed = {"OPEN", "IN_REVIEW", "RESOLVED"}
+    if normalized not in allowed:
+        raise HTTPException(status_code=400, detail="Invalid missing field alert status.")
+
+    is_active = normalized != "RESOLVED"
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            if notes is None:
+                cur.execute(
+                    """
+                    UPDATE missing_field_alerts
+                    SET status = %s,
+                        is_active = %s,
+                        updated_at = NOW()
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (normalized, is_active, alert_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE missing_field_alerts
+                    SET status = %s,
+                        is_active = %s,
+                        notes = %s,
+                        updated_at = NOW()
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (normalized, is_active, notes, alert_id),
+                )
+            row = cur.fetchone()
+        conn.commit()
+    if not row:
+        return None
+    return get_missing_field_alert_detail(alert_id)
+
+
 @app.on_event("startup")
 def startup_event() -> None:
     init_db()
     sync_all_mismatch_checks()
+    sync_all_missing_field_alerts()
 
 
 @app.get("/health")
@@ -1459,6 +1912,63 @@ def prompt_policies_toggle(payload: dict[str, Any]) -> JSONResponse:
     return JSONResponse(jsonable_encoder({"policy": row}))
 
 
+@app.post("/auth/register")
+def auth_register(payload: dict[str, Any]) -> JSONResponse:
+    name = str(payload.get("name") or "").strip()
+    email = str(payload.get("email") or "").strip()
+    password = str(payload.get("password") or "")
+    role = _normalize_role(str(payload.get("role") or "employee"))
+    job_title = _normalize_job_title(
+        str(payload.get("job_title") or payload.get("jobTitle") or "Operation Staff")
+    )
+
+    if not name or not email or not password:
+        raise HTTPException(status_code=400, detail="Name, email, and password are required.")
+
+    if len(password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    existing = _get_user_by_email(email)
+    if existing:
+        raise HTTPException(status_code=409, detail="Email already registered.")
+
+    row = _create_user_account(
+        name=name,
+        email=email,
+        password=password,
+        role=role,
+        job_title=job_title,
+    )
+    return JSONResponse(jsonable_encoder({"user": _serialize_user(row)}))
+
+
+@app.post("/auth/login")
+def auth_login(payload: dict[str, Any]) -> JSONResponse:
+    email = str(payload.get("email") or "").strip()
+    password = str(payload.get("password") or "")
+
+    if not email or not password:
+        raise HTTPException(status_code=400, detail="Email and password are required.")
+
+    row = _get_user_by_email(email)
+    if not row or not _verify_password(password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    return JSONResponse(jsonable_encoder({"user": _serialize_user(row)}))
+
+
+@app.post("/auth/check-email")
+def auth_check_email(payload: dict[str, Any]) -> JSONResponse:
+    email = str(payload.get("email") or "").strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Email is required.")
+
+    row = _get_user_by_email(email)
+    if not row:
+        return JSONResponse({"exists": False, "user": None})
+    return JSONResponse(jsonable_encoder({"exists": True, "user": _serialize_user(row)}))
+
+
 @app.get("/mismatch-checks/queue")
 def mismatch_checks_queue() -> JSONResponse:
     sync_all_mismatch_checks()
@@ -1485,6 +1995,40 @@ def mismatch_checks_update_status(mismatch_id: int, payload: dict[str, Any]) -> 
     )
     if not detail:
         raise HTTPException(status_code=404, detail="Mismatch record not found.")
+    return JSONResponse(jsonable_encoder(detail))
+
+
+@app.get("/missing-field-alerts/queue")
+def missing_field_alerts_queue() -> JSONResponse:
+    sync_all_missing_field_alerts()
+    return JSONResponse(jsonable_encoder({"queue": get_missing_field_alert_queue()}))
+
+
+@app.get("/missing-field-alerts/{alert_id}")
+def missing_field_alerts_detail(alert_id: int) -> JSONResponse:
+    detail = get_missing_field_alert_detail(alert_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Missing field alert not found.")
+    return JSONResponse(jsonable_encoder(detail))
+
+
+@app.get("/missing-field-alerts/by-document/{doc_id}")
+def missing_field_alert_by_document(doc_id: int) -> JSONResponse:
+    detail = get_missing_field_alert_by_document(doc_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Missing field alert not found.")
+    return JSONResponse(jsonable_encoder(detail))
+
+
+@app.post("/missing-field-alerts/{alert_id}/status")
+def missing_field_alerts_update_status(alert_id: int, payload: dict[str, Any]) -> JSONResponse:
+    detail = update_missing_field_alert_status(
+        alert_id,
+        payload.get("status", ""),
+        payload.get("notes"),
+    )
+    if not detail:
+        raise HTTPException(status_code=404, detail="Missing field alert not found.")
     return JSONResponse(jsonable_encoder(detail))
 
 
@@ -1521,6 +2065,7 @@ def classify_all() -> JSONResponse:
                 )
         conn.commit()
     sync_all_mismatch_checks()
+    sync_all_missing_field_alerts()
     return JSONResponse({"updated": len(rows)})
 
 
@@ -1535,6 +2080,7 @@ def extract_fields(payload: dict[str, Any]) -> JSONResponse:
     fields = extract_fields_from_text(row.get("ocr_text", ""))
     upsert_extracted_fields(int(doc_id), fields)
     upsert_mismatch_check(int(doc_id), row["filename"], fields)
+    upsert_missing_field_alert(int(doc_id), fields)
     _index_document_in_rag(
         doc_id=int(doc_id),
         filename=row["filename"],
@@ -1556,6 +2102,7 @@ def save_fields(doc_id: int, payload: dict[str, Any]) -> JSONResponse:
     updates = payload.get("fields", [])
     update_corrections(doc_id, updates)
     sync_mismatch_for_document(doc_id)
+    sync_missing_field_alert_for_document(doc_id)
     row = get_ocr_by_id(doc_id)
     if row:
         _index_document_in_rag(

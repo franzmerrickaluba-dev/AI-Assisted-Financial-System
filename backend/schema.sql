@@ -58,6 +58,23 @@ CREATE INDEX IF NOT EXISTS idx_mismatch_checks_document
 CREATE INDEX IF NOT EXISTS idx_mismatch_checks_status
   ON mismatch_checks (status);
 
+CREATE TABLE IF NOT EXISTS missing_field_alerts (
+  id SERIAL PRIMARY KEY,
+  document_id INTEGER NOT NULL REFERENCES document_uploads(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'OPEN',
+  notes TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  UNIQUE (document_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_missing_field_alerts_document
+  ON missing_field_alerts (document_id);
+
+CREATE INDEX IF NOT EXISTS idx_missing_field_alerts_status
+  ON missing_field_alerts (status);
+
 CREATE TABLE IF NOT EXISTS chat_threads (
   id SERIAL PRIMARY KEY,
   title TEXT NOT NULL,
@@ -123,3 +140,20 @@ VALUES (
   }'::jsonb
 )
 ON CONFLICT (policy_key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'employee')),
+  job_title TEXT NOT NULL DEFAULT 'Operation Staff',
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT 'Operation Staff';
+
+CREATE INDEX IF NOT EXISTS idx_users_email
+  ON users (email);

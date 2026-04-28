@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import logoAIsquared from '../../../assets/AI_assisted_Logo.png'
 import './documentIntake.css'
 
@@ -7,8 +7,10 @@ function DocumentIntake() {
   const OCR_ENDPOINT = 'http://localhost:8000/ocr'
   const EXTRACT_ENDPOINT = 'http://localhost:8000/extract-fields'
   const UPLOADS_ENDPOINT = 'http://localhost:8000/uploads'
+  const MISSING_BY_DOCUMENT_ENDPOINT = 'http://localhost:8000/missing-field-alerts/by-document'
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const bulkFileInputRef = useRef<HTMLInputElement | null>(null)
+  const navigate = useNavigate()
   const [meta, setMeta] = useState({
     type: '',
     vendor: '',
@@ -23,6 +25,19 @@ function DocumentIntake() {
   const [showOcrText, setShowOcrText] = useState(false)
   const [ocrText, setOcrText] = useState('')
   const [isBulkUploading, setIsBulkUploading] = useState(false)
+  const [missingAlertNotification, setMissingAlertNotification] = useState<{
+    open: boolean
+    alertId: number | null
+    label: string
+    vendor: string
+    missingFields: string[]
+  }>({
+    open: false,
+    alertId: null,
+    label: '',
+    vendor: '',
+    missingFields: [],
+  })
 
   const inferType = (name: string) => {
     const upper = name.toUpperCase()
@@ -229,6 +244,29 @@ function DocumentIntake() {
           // fallback to local extraction
         }
       }
+
+      if (data.record?.id) {
+        try {
+          const alertResponse = await fetch(`${MISSING_BY_DOCUMENT_ENDPOINT}/${data.record.id}`)
+          if (alertResponse.ok) {
+            const alertData = await alertResponse.json()
+            const alert = alertData.alert
+            const missingFields = alert?.missing_fields || []
+            if (Array.isArray(missingFields) && missingFields.length > 0) {
+              setMissingAlertNotification({
+                open: true,
+                alertId: alert?.id ?? null,
+                label: alert?.label || file.name,
+                vendor: alert?.vendor || 'Unknown',
+                missingFields,
+              })
+            }
+          }
+        } catch {
+          // Ignore notification fetch errors so upload flow stays smooth.
+        }
+      }
+
       setMeta((prev) => ({
         ...prev,
         type: extracted.type || prev.type,
@@ -492,6 +530,63 @@ function DocumentIntake() {
           </section>
         </div>
       </section>
+
+      {missingAlertNotification.open && (
+        <div className="missing-alert-overlay" role="dialog" aria-modal="true">
+          <section className="missing-alert-window">
+            <div className="missing-alert-header">
+              <h3>Missing Field Alert</h3>
+              <button
+                type="button"
+                className="missing-alert-close"
+                onClick={() =>
+                  setMissingAlertNotification((prev) => ({ ...prev, open: false }))
+                }
+                aria-label="Close missing field alert"
+              >
+                ×
+              </button>
+            </div>
+            <p className="missing-alert-subtitle">
+              <strong>{missingAlertNotification.label}</strong> from{' '}
+              <strong>{missingAlertNotification.vendor}</strong> has missing extracted fields.
+            </p>
+            <div className="missing-alert-list">
+              {missingAlertNotification.missingFields.map((field) => (
+                <span key={field} className="missing-alert-chip">
+                  {field}
+                </span>
+              ))}
+            </div>
+            <div className="missing-alert-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() =>
+                  setMissingAlertNotification((prev) => ({ ...prev, open: false }))
+                }
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                className="btn solid"
+                onClick={() => {
+                  const alertId = missingAlertNotification.alertId
+                  setMissingAlertNotification((prev) => ({ ...prev, open: false }))
+                  navigate(
+                    alertId
+                      ? `/features/missing-field-alerts?alertId=${alertId}`
+                      : '/features/missing-field-alerts'
+                  )
+                }}
+              >
+                Open Alert Workspace
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   )
 }

@@ -282,8 +282,8 @@
 
 /* Merged Auth Screen: Registration Theme Overrides */
 .auth-mode-register {
-  background:
-    radial-gradient(circle at center, #3d2b7a 0%, #24134d 55%, #0d081d 100%);
+  /* Let loginPage.css layered gradients handle color interpolation smoothly. */
+  background: transparent;
 }
 
 .auth-mode-register .auth-brand-copy h1 {
@@ -319,6 +319,10 @@
   font-size: 14px;
 }
 
+.auth-mode-register .auth-role-field label {
+  color: rgba(255, 255, 255, 0.78);
+}
+
 .auth-mode-register .auth-form-panel input::placeholder {
   color: rgba(255, 255, 255, 0.52);
 }
@@ -344,12 +348,6 @@
 
 .auth-mode-register .auth-switch-btn {
   border-color: rgba(255, 255, 255, 0.34);
-}
-
-.auth-switching.auth-to-login {
-  background:
-    radial-gradient(ellipse at top, #a78bfa 0%, #7c3aed 30%, #4c1d95 60%, #1e1b4b 90%, #000000 100%);
-  filter: saturate(1.08) brightness(1.02);
 }
 
 .auth-switching.auth-to-login .auth-curve-panel {

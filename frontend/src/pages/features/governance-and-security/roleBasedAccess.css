@@ -232,6 +232,16 @@
   overflow: auto;
 }
 
+.rbac-readonly-banner {
+  border: 1px solid rgba(255, 224, 148, 0.56);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: rgba(255, 241, 204, 0.26);
+  color: #3f2e00;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
 .rbac-header-row {
   display: flex;
   justify-content: space-between;
@@ -271,6 +281,35 @@
 .rbac-audit-box strong {
   font-size: 11px;
   color: #fff;
+}
+
+.rbac-org-tree {
+  border: 1px solid var(--rbac-border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(243, 238, 255, 0.14)),
+    var(--rbac-glass);
+  box-shadow:
+    0 18px 32px rgba(51, 23, 129, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.rbac-org-tree h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #1a1535;
+}
+
+.rbac-org-tree pre {
+  margin: 0;
+  white-space: pre;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #201743;
 }
 
 .rbac-stats-grid {
@@ -470,6 +509,14 @@
   cursor: pointer;
   margin-left: 8px;
   font-family: inherit;
+}
+
+.rbac-table-head button:disabled,
+.rbac-add-role:disabled,
+.rbac-table-wrap td button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .rbac-table-wrap td.mono {

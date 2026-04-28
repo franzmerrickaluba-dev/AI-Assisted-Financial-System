@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import { getCurrentIdentity, getCurrentJobTitle, getCurrentRole, getDisplayNameFromIdentity } from '../../../auth/rbac'
 import './roleBasedAccess.css'
 
 type StatCard = {
@@ -17,66 +18,126 @@ type UserRow = {
   status: 'Active' | 'Warning' | 'Restricted'
 }
 
+type LogEntry = {
+  title: string
+  subtitle: string
+  time: string
+  tone: 'ok' | 'alert' | 'neutral'
+}
+
 const stats: StatCard[] = [
-  { label: 'Total Users', value: '1,248', tag: '+12.5%' },
-  { label: 'Active Roles', value: '24', tag: 'Stable' },
-  { label: 'Security Alerts', value: '03', tag: 'Critical', tone: 'warning' },
-  { label: 'Restricted Areas', value: '112', tag: 'Secure' },
 ]
 
-const users: UserRow[] = [
-  {
-    initials: 'JS',
-    name: 'Jordan Smith',
-    email: 'j.smith@gasops.com',
-    role: 'Pipeline Inspector',
-    authAt: '2023-10-25 09:12',
-    status: 'Active',
-  },
-  {
-    initials: 'ML',
-    name: 'Marcus Laurent',
-    email: 'm.laurent@gasops.com',
-    role: 'Control Room Lead',
-    authAt: '2023-10-25 07:45',
-    status: 'Warning',
-  },
-  {
-    initials: 'SR',
-    name: 'Sarah Rodriguez',
-    email: 's.rod@gasops.com',
-    role: 'Safety Supervisor',
-    authAt: '2023-10-24 16:30',
-    status: 'Restricted',
-  },
-  {
-    initials: 'BK',
-    name: 'Bill Kowalski',
-    email: 'b.kowalski@gasops.com',
-    role: 'Maintenance Tech',
-    authAt: '2023-10-25 10:01',
-    status: 'Active',
-  },
+const logEntries: LogEntry[] = [
 ]
 
-const logEntries = [
-  { title: 'Terminal #04 Auth Success', subtitle: 'User: M. Laurent', time: '14:02', tone: 'ok' },
-  { title: 'Invalid Badge Attempt', subtitle: 'Sector: Central Storage', time: '13:58', tone: 'alert' },
-  { title: 'New Role Created', subtitle: 'By: Admin_Chen', time: '13:42', tone: 'neutral' },
-  { title: 'API Key Rotation', subtitle: 'System Service', time: '13:30', tone: 'neutral' },
-]
+type RoleTier =
+  | 'super_admin'
+  | 'rare_admin'
+  | 'admin'
+  | 'super_employees'
+  | 'rare_employees'
+  | 'employees'
+  | 'viewer'
+
+const TIER_LABEL: Record<RoleTier, string> = {
+  super_admin: 'Super Admin',
+  rare_admin: 'Rare Admin',
+  admin: 'Admin',
+  super_employees: 'Super Employees',
+  rare_employees: 'Rare Employees',
+  employees: 'Employees',
+  viewer: 'Viewer',
+}
+
+function getRoleTier(jobTitle: string, accessLevel: 'admin' | 'employee' | 'viewer'): RoleTier {
+  const title = jobTitle.trim().toLowerCase()
+  if (!title) {
+    if (accessLevel === 'admin') return 'admin'
+    if (accessLevel === 'employee') return 'employees'
+    return 'viewer'
+  }
+  if (title === 'it head') return 'super_admin'
+  if (title === 'chief executive officer') return 'rare_admin'
+  if (title === 'vice president') return 'admin'
+  if (
+    title === 'accounting supervisor' ||
+    title === 'operation officer' ||
+    title === 'logistic officer' ||
+    title === 'purchasing officer'
+  ) {
+    return 'super_employees'
+  }
+  if (title === 'it senior') return 'rare_employees'
+  if (title) return 'employees'
+  return 'viewer'
+}
 
 function RoleBasedAccess() {
   const navigate = useNavigate()
+  const identity = getCurrentIdentity()
+  const displayName = getDisplayNameFromIdentity(identity)
+  const accessLevel = getCurrentRole()
+  const roleTitle = getCurrentJobTitle()
+  const roleTier = getRoleTier(roleTitle, accessLevel)
+  const canEdit = roleTier === 'super_admin' || roleTier === 'rare_admin' || roleTier === 'admin'
+  const canUpdate = roleTier === 'super_admin'
+  const requiresCeoApproval = roleTier === 'admin'
+  const currentUserInitials =
+    displayName
+      .split(/[\s._-]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((chunk) => chunk[0]?.toUpperCase() ?? '')
+      .join('') || '--'
+
+  const users: UserRow[] = identity
+    ? [
+        {
+          initials: currentUserInitials,
+          name: displayName,
+          email: identity,
+          role: roleTitle,
+          authAt: 'Current session',
+          status: 'Active',
+        },
+      ]
+    : []
+
+  const isReadOnly = !canEdit
+  const organization = {
+    badge: currentUserInitials,
+    name: displayName || 'No organization data',
+    subtitle: identity || 'No profile loaded',
+  }
+  const currentUser = {
+    name: displayName || 'No user loaded',
+    title: `${roleTitle || 'No job title assigned'} (${TIER_LABEL[roleTier]})`,
+    initials: currentUserInitials,
+  }
+  const lastSecurityAudit = ''
+  const hierarchyLines = [
+    'Super Admin',
+    '  |',
+    'Rare Admin',
+    '  |',
+    'Admin',
+    '  |',
+    'Super Employees',
+    '  |',
+    'Rare Employees',
+    '  |',
+    'Employees',
+  ]
 
   return (
     <div className="rbac-page">
       <aside className="rbac-sidebar">
         <div className="rbac-brand">
-          <div className="rbac-brand-badge">GM</div>
+          <div className="rbac-brand-badge">{organization.badge || '--'}</div>
           <div>
-            <h2>GasOps Manager</h2>
-            <p>Precision Control</p>
+            <h2>{organization.name || 'No organization data'}</h2>
+            <p>{organization.subtitle || 'No profile loaded'}</p>
           </div>
         </div>
 
@@ -87,7 +148,20 @@ function RoleBasedAccess() {
           <button type="button">Analytics</button>
         </nav>
 
-        <button type="button" className="rbac-add-role">Add New Role</button>
+        <button
+          type="button"
+          className="rbac-add-role"
+          disabled={!canUpdate && !canEdit}
+          title={
+            canUpdate
+              ? 'Add and update roles'
+              : canEdit
+                ? 'Edit roles (approval rules apply)'
+                : 'View-only access for this role'
+          }
+        >
+          Add New Role
+        </button>
 
         <div className="rbac-side-footer">
           <button type="button">Settings</button>
@@ -102,14 +176,24 @@ function RoleBasedAccess() {
           </div>
           <div className="rbac-user-box">
             <div>
-              <strong>Alex Chen</strong>
-              <small>System Architect</small>
+              <strong>{currentUser.name || 'No user loaded'}</strong>
+              <small>{currentUser.title || 'No role assigned'}</small>
             </div>
-            <div className="rbac-avatar">AC</div>
+            <div className="rbac-avatar">{currentUser.initials || '--'}</div>
           </div>
         </header>
 
         <section className="rbac-content">
+          {isReadOnly && (
+            <div className="rbac-readonly-banner">
+              View-only mode: Employees can view Role-Based Access but cannot edit.
+            </div>
+          )}
+          {requiresCeoApproval && (
+            <div className="rbac-readonly-banner">
+              Admin mode: edits are allowed, but changes require CEO approval.
+            </div>
+          )}
           <div className="rbac-header-row">
             <div>
               <span className="rbac-kicker">Operational Security</span>
@@ -117,11 +201,17 @@ function RoleBasedAccess() {
             </div>
             <div className="rbac-audit-box">
               <span>Last Security Audit</span>
-              <strong>2023-10-24 14:32:01 UTC</strong>
+              <strong>{lastSecurityAudit || 'No audit data available'}</strong>
             </div>
           </div>
 
+          <section className="rbac-org-tree" aria-label="Employee hierarchy">
+            <h3>Employee Hierarchy</h3>
+            <pre>{hierarchyLines.join('\n')}</pre>
+          </section>
+
           <div className="rbac-stats-grid">
+            {stats.length === 0 && <p>No role-based access stats available.</p>}
             {stats.map((item) => (
               <article key={item.label} className={`rbac-stat-card ${item.tone === 'warning' ? 'warning' : ''}`}>
                 <div className="rbac-stat-top">
@@ -137,9 +227,15 @@ function RoleBasedAccess() {
             <div className="rbac-table-head">
               <div>
                 <h3>User Access Permissions</h3>
-                <p>All Departments | Active Only</p>
+                <p>No active access dataset loaded.</p>
               </div>
-              <button type="button">Export Manifest</button>
+              <button
+                type="button"
+                disabled={!canEdit}
+                title={canEdit ? 'Export Manifest' : 'View-only access for this role'}
+              >
+                Export Manifest
+              </button>
             </div>
 
             <div className="rbac-table-wrap">
@@ -154,6 +250,11 @@ function RoleBasedAccess() {
                   </tr>
                 </thead>
                 <tbody>
+                  {users.length === 0 && (
+                    <tr>
+                      <td colSpan={5}>No user access records available.</td>
+                    </tr>
+                  )}
                   {users.map((row) => (
                     <tr key={row.email}>
                       <td>
@@ -171,7 +272,13 @@ function RoleBasedAccess() {
                         <span className={`rbac-status ${row.status.toLowerCase()}`}>{row.status}</span>
                       </td>
                       <td className="right">
-                        <button type="button">Manage Permissions</button>
+                        <button
+                          type="button"
+                          disabled={!canEdit}
+                          title={canEdit ? 'Manage Permissions' : 'View-only access for this role'}
+                        >
+                          {requiresCeoApproval ? 'Submit for CEO Approval' : 'Manage Permissions'}
+                        </button>
                         <button type="button">View Activity</button>
                       </td>
                     </tr>
@@ -181,13 +288,7 @@ function RoleBasedAccess() {
             </div>
 
             <div className="rbac-table-footer">
-              <p>Showing 1 to 4 of 1,248 entries</p>
-              <div>
-                <button type="button">1</button>
-                <button type="button">2</button>
-                <button type="button">3</button>
-                <button type="button">312</button>
-              </div>
+              <p>Showing 0 to 0 of 0 entries</p>
             </div>
           </section>
 
@@ -200,16 +301,14 @@ function RoleBasedAccess() {
                 </div>
               </div>
               <div className="rbac-map-canvas">
-                <img
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuCsjbtp5RK0zWzSrZZl3kVv1uQmm2hVi8i-KPnNzPee8ucOCKrQi3Ki4qlDeU2GrIMMeQvowAiF3Vd-dCNQKeRgtGVVcLEZVeeOT7scNtBtW2T4KWEs5TMNUHf4lDUrpkcSR2hcv_Sx2osTVZawfRGXAj-ZZJRYoWUPbuqqhWWdc4LyERMzjzJx9bFwb2hXWN_qcNYF_6nfoMe8UB2MQ_Lw7d7ZSPt_fkwOS_Vy51Y9a4JefNWJWoN6au8AaXtccRNeawObSMIA6Ao"
-                  alt="Regional network map"
-                />
+                <p>No regional manifest data available.</p>
               </div>
             </section>
 
             <section className="rbac-log-card">
               <h3>Access Log Stream</h3>
               <ul>
+                {logEntries.length === 0 && <li className="neutral">No access logs available.</li>}
                 {logEntries.map((entry) => (
                   <li key={`${entry.title}-${entry.time}`} className={entry.tone}>
                     <div>

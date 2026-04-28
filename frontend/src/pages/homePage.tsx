@@ -4,11 +4,27 @@ import logoAIsquared from '../assets/AI_assisted_Logo.png'
 import chatInterfacePreviewGif from '../assets/home-chat-interface-preview.gif'
 import promptPoliciesPreviewGif from '../assets/home-prompt-policies-preview.gif'
 import documentSearchPreviewGif from '../assets/home-document-search-preview.gif'
+import { clearAuthSession, getCurrentIdentity, getDisplayNameFromIdentity } from '../auth/rbac'
 import './homePage.css'
 
 function HomePage() {
+  const MISSING_ALERT_QUEUE_ENDPOINT = 'http://localhost:8000/missing-field-alerts/queue'
   const navigate = useNavigate()
   const [isProfileOpen, setIsProfileOpen] = useState(false)
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false)
+  const [notificationStatus, setNotificationStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'error'
+  >('idle')
+  const [missingAlerts, setMissingAlerts] = useState<
+    Array<{
+      id: number
+      label: string
+      vendor: string
+      missing_count: number
+      status: string
+    }>
+  >([])
+  const notificationMenuRef = useRef<HTMLDivElement | null>(null)
   const assistantFeatureListRef = useRef<HTMLDivElement | null>(null)
   const assistantFeatureRefs = useRef<Array<HTMLDivElement | null>>([])
   const [revealedAssistantFeatures, setRevealedAssistantFeatures] = useState<boolean[]>(
@@ -23,6 +39,15 @@ function HomePage() {
     | 'mobilization'
     | 'dataset'
   >('document')
+  const identity = getCurrentIdentity()
+  const displayName = getDisplayNameFromIdentity(identity)
+  const profileInitials =
+    displayName
+      .split(/[\s._-]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((chunk) => chunk[0]?.toUpperCase() ?? '')
+      .join('') || 'GU'
 
   useEffect(() => {
     if (activeModule !== 'assistant') {
@@ -54,6 +79,45 @@ function HomePage() {
 
     return () => observer.disconnect()
   }, [activeModule])
+
+  const loadMissingAlerts = async () => {
+    try {
+      setNotificationStatus('loading')
+      const response = await fetch(MISSING_ALERT_QUEUE_ENDPOINT)
+      if (!response.ok) {
+        throw new Error('Failed to load missing field alerts')
+      }
+      const data = await response.json()
+      const queue = Array.isArray(data.queue) ? data.queue : []
+      const unresolved = queue.filter(
+        (item: { status?: string; missing_count?: number }) =>
+          item.status !== 'RESOLVED' && Number(item.missing_count || 0) > 0
+      )
+      setMissingAlerts(unresolved)
+      setNotificationStatus('ready')
+    } catch {
+      setNotificationStatus('error')
+    }
+  }
+
+  useEffect(() => {
+    loadMissingAlerts()
+    const refreshTimer = window.setInterval(() => {
+      loadMissingAlerts()
+    }, 15000)
+    return () => window.clearInterval(refreshTimer)
+  }, [])
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (!notificationMenuRef.current) return
+      if (!notificationMenuRef.current.contains(event.target as Node)) {
+        setIsNotificationOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    return () => document.removeEventListener('mousedown', handleOutsideClick)
+  }, [])
 
   const moduleContent: Record<typeof activeModule, ReactNode> = {
     document: (
@@ -142,7 +206,7 @@ function HomePage() {
           <div
             className={`assistant-feature-item ${
               revealedAssistantFeatures[0] ? 'is-revealed' : ''
-            } assistant-feature-chat-interface assistant-area`}
+            } assistant-feature-chat-interface`}
             data-feature-index={0}
             ref={(node) => {
               assistantFeatureRefs.current[0] = node
@@ -177,7 +241,7 @@ function HomePage() {
           <div
             className={`assistant-feature-item ${
               revealedAssistantFeatures[1] ? 'is-revealed' : ''
-            } assistant-feature-prompt-policies assistant-area`}
+            } assistant-feature-prompt-policies`}
             data-feature-index={1}
             ref={(node) => {
               assistantFeatureRefs.current[1] = node
@@ -212,7 +276,7 @@ function HomePage() {
           <div
             className={`assistant-feature-item ${
               revealedAssistantFeatures[2] ? 'is-revealed' : ''
-            } assistant-feature-source-linked-answers assistant-area`}
+            } assistant-feature-source-linked-answers`}
             data-feature-index={2}
             ref={(node) => {
               assistantFeatureRefs.current[2] = node
@@ -243,7 +307,7 @@ function HomePage() {
           <div
             className={`assistant-feature-item ${
               revealedAssistantFeatures[3] ? 'is-revealed' : ''
-            } assistant-feature-document-search assistant-area`}
+            } assistant-feature-document-search`}
             data-feature-index={3}
             ref={(node) => {
               assistantFeatureRefs.current[3] = node
@@ -278,7 +342,7 @@ function HomePage() {
           <div
             className={`assistant-feature-item ${
               revealedAssistantFeatures[4] ? 'is-revealed' : ''
-            } assistant-feature-knowledge-lookup assistant-area`}
+            } assistant-feature-knowledge-lookup`}
             data-feature-index={4}
             ref={(node) => {
               assistantFeatureRefs.current[4] = node
@@ -309,7 +373,7 @@ function HomePage() {
           <div
             className={`assistant-feature-item ${
               revealedAssistantFeatures[5] ? 'is-revealed' : ''
-            } assistant-feature-filters-facets assistant-area`}
+            } assistant-feature-filters-facets`}
             data-feature-index={5}
             ref={(node) => {
               assistantFeatureRefs.current[5] = node
@@ -346,7 +410,9 @@ function HomePage() {
         <p className="home-panel-subtitle">Features</p>
         <div className="feature-grid">
           <button type="button">Duplicate Detection</button>
-          <button type="button">Missing Field Alerts</button>
+          <div className="feature-grid-static" aria-disabled="true">
+            Missing Field Alerts
+          </div>
           <button
             type="button"
             onClick={() => navigate('/features/mismatch-checks')}
@@ -430,18 +496,102 @@ function HomePage() {
           <a href="#">Solutions</a>
         </nav>
         <div className="home-actions">
+          <div className="home-notification-wrap" ref={notificationMenuRef}>
+            <button
+              className="home-notification"
+              type="button"
+              aria-label="Notifications"
+              aria-expanded={isNotificationOpen}
+              onClick={() => {
+                setIsNotificationOpen((prev) => !prev)
+                if (!isNotificationOpen) {
+                  loadMissingAlerts()
+                }
+              }}
+            >
+              <svg
+                className="home-notification-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path d="M12 4a4 4 0 0 0-4 4v1.2c0 .8-.28 1.58-.8 2.16L6 12.8V14h12v-1.2l-1.2-1.44A3.36 3.36 0 0 1 16 9.2V8a4 4 0 0 0-4-4Z" />
+                <path d="M10 16a2 2 0 1 0 4 0" />
+              </svg>
+              {missingAlerts.length > 0 && (
+                <span className="home-notification-badge" />
+              )}
+            </button>
+            {isNotificationOpen && (
+              <div className="home-notification-menu">
+                <div className="home-notification-menu-header">
+                  <strong>Missing Field Alerts</strong>
+                  <span>{missingAlerts.length}</span>
+                </div>
+                <div className="home-notification-menu-list">
+                  {notificationStatus === 'loading' && (
+                    <p className="home-notification-empty">Loading alerts...</p>
+                  )}
+                  {notificationStatus === 'error' && (
+                    <p className="home-notification-empty">
+                      Unable to load alerts right now.
+                    </p>
+                  )}
+                  {notificationStatus === 'ready' && missingAlerts.length === 0 && (
+                    <p className="home-notification-empty">
+                      No missing field alerts.
+                    </p>
+                  )}
+                  {missingAlerts.map((alert) => (
+                    <button
+                      key={alert.id}
+                      type="button"
+                      className="home-notification-item"
+                      onClick={() => {
+                        setIsNotificationOpen(false)
+                        navigate(`/features/missing-field-alerts?alertId=${alert.id}`)
+                      }}
+                    >
+                      <div>
+                        <p>{alert.label}</p>
+                        <span>{alert.vendor}</span>
+                      </div>
+                      <em>{alert.missing_count} missing</em>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="home-notification-open-all"
+                  onClick={() => {
+                    setIsNotificationOpen(false)
+                    navigate('/features/missing-field-alerts')
+                  }}
+                >
+                  Open Missing Field Alerts
+                </button>
+              </div>
+            )}
+          </div>
           <button
             className="home-profile"
             type="button"
             aria-label="Profile"
             onClick={() => setIsProfileOpen((prev) => !prev)}
           >
-            <span className="home-profile-dot"></span>
+            <span className="home-profile-initials">{profileInitials}</span>
           </button>
           {isProfileOpen && (
             <div className="home-profile-menu">
-              <p className="home-profile-name">Username</p>
-              <button className="home-logout" type="button">
+              <p className="home-profile-name">{displayName || 'Viewer'}</p>
+              <button
+                className="home-logout"
+                type="button"
+                onClick={() => {
+                  clearAuthSession()
+                  setIsProfileOpen(false)
+                  navigate('/login')
+                }}
+              >
                 Log out
               </button>
             </div>
