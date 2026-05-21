@@ -11,6 +11,7 @@ import LoadingPage from './loading/loadingPage'
 import AboutPage from './pages/aboutPage'
 import HomePage from './pages/homePage'
 import LandingPage from './pages/landingPage'
+import SettingsPage from './pages/settings'
 import DocumentIntake from './pages/features/document-processing/documentIntake'
 import FieldExtractionEngine from './pages/features/document-processing/fieldExtractionEngine'
 import OCREvaluation from './pages/features/document-processing/OCREvaluation'
@@ -19,7 +20,11 @@ import ReviewCorrection from './pages/features/document-processing/reviewCorrect
 import ChatInterface from './pages/features/ai-assistant/chatInterface'
 import MismatchChecks from './pages/features/workflow-and-exception-detection/mismatch_checks'
 import MissingFieldAlerts from './pages/features/workflow-and-exception-detection/missing_field_alerts'
+import DuplicateDetection from './pages/features/workflow-and-exception-detection/duplicate_detection'
 import RoleBasedAccess from './pages/features/governance-and-security/roleBasedAccess'
+import RepositorySetup from './pages/features/mobilization/RepositorySetup'
+import TaskBoard from './pages/features/mobilization/TaskBoard'
+import DocumentTaxonomy from './pages/features/mobilization/DocumentTaxonomy'
 
 const LOADING_DURATION_MS = 600
 const AUTH_ROUTES = new Set(['/login', '/register'])
@@ -119,6 +124,7 @@ function RoutedApp() {
     <Routes location={displayLocation}>
       <Route path="/" element={<LandingPage />} />
       <Route path="/home" element={<HomePage />} />
+      <Route path="/settings" element={<SettingsPage />} />
       <Route path="/about" element={<AboutPage />} />
       <Route
         path="/features/document-intake"
@@ -163,6 +169,16 @@ function RoutedApp() {
         }
       />
       <Route
+        path="/features/duplicate-detection"
+        element={
+          canAccessPath('/features/duplicate-detection', role) ? (
+            <DuplicateDetection />
+          ) : (
+            <AccessDenied role={role} />
+          )
+        }
+      />
+      <Route
         path="/features/ai-assistant/chat"
         element={
           canAccessPath('/features/ai-assistant/chat', role) ? <ChatInterface /> : <AccessDenied role={role} />
@@ -172,6 +188,24 @@ function RoutedApp() {
         path="/features/role-based-access"
         element={
           canAccessPath('/features/role-based-access', role) ? <RoleBasedAccess /> : <AccessDenied role={role} />
+        }
+      />
+      <Route
+        path="/features/repository-setup"
+        element={
+          canAccessPath('/features/repository-setup', role) ? <RepositorySetup /> : <AccessDenied role={role} />
+        }
+      />
+      <Route
+        path="/features/task-board"
+        element={
+          canAccessPath('/features/task-board', role) ? <TaskBoard /> : <AccessDenied role={role} />
+        }
+      />
+      <Route
+        path="/features/document-taxonomy"
+        element={
+          canAccessPath('/features/document-taxonomy', role) ? <DocumentTaxonomy /> : <AccessDenied role={role} />
         }
       />
       <Route path="/register" element={<LoginPage />} />

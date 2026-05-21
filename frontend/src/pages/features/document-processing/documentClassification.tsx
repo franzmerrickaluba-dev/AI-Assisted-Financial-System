@@ -50,7 +50,7 @@ function DocumentClassification() {
         <nav className="doc-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+              <a href="#">Docs</a>
         </nav>
         <div className="doc-actions">
           <button className="doc-run" type="button" onClick={runClassification}>

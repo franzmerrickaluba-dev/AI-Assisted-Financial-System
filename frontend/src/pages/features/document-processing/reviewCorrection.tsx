@@ -123,7 +123,7 @@ function ReviewCorrection() {
         <nav className="review-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+              <a href="#">Docs</a>
         </nav>
         <div className="review-actions">
           <button className="review-save" type="button" onClick={saveCorrections}>

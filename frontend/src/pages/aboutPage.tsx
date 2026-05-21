@@ -122,14 +122,14 @@ function AboutPage() {
             <img src={logoAIsquared} alt="" />
           </div>
           <div className="about-brand-text">
-            <span className="about-brand-title">AI²</span>
+            <span className="about-brand-title">AIÂ²</span>
             <span className="about-brand-subtitle">AI-Assisted Financial System</span>
           </div>
         </div>
         <nav className="about-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+          <a href="#">Docs</a>
         </nav>
         <div className="about-actions"></div>
       </header>

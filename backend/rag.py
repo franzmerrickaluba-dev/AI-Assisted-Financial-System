@@ -161,11 +161,19 @@ def _looks_like_tool_payload(text: str) -> bool:
 def _extract_modern_agent_answer(response: dict, user_input: str) -> str:
     messages = response.get("messages") or []
     fallback_tool_text = ""
+    normalized_user_input = (user_input or "").strip()
 
     for message in reversed(messages):
         message_type = str(getattr(message, "type", "")).lower()
         text = _content_to_text(getattr(message, "content", None))
         if not text:
+            continue
+
+        # Avoid returning the user's own prompt as the "answer".
+        # LangChain commonly labels user prompts as "human".
+        if message_type in {"human", "user"}:
+            continue
+        if normalized_user_input and text.strip() == normalized_user_input:
             continue
 
         if message_type == "tool":
@@ -252,6 +260,7 @@ def _coalesced_field_value(field: dict) -> str:
 
 def _build_document_text(filename: str, ocr_text: str | None, fields: list[dict] | None) -> str:
     sections = [f"Filename: {filename}"]
+    has_fields = bool(fields)
 
     if fields:
         field_lines = []
@@ -265,9 +274,15 @@ def _build_document_text(filename: str, ocr_text: str | None, fields: list[dict]
         if field_lines:
             sections.append("Extracted Fields:\n" + "\n".join(field_lines))
 
+    # Avoid indexing huge raw OCR text when we already have structured extracted fields.
+    # This keeps chat responses focused on extracted fields rather than dumping OCR.
     cleaned_ocr = (ocr_text or "").strip()
-    if cleaned_ocr:
-        sections.append("OCR Text:\n" + cleaned_ocr)
+    if cleaned_ocr and not has_fields:
+        max_chars = 1200
+        trimmed_ocr = cleaned_ocr[:max_chars]
+        if len(cleaned_ocr) > max_chars:
+            trimmed_ocr = trimmed_ocr.rstrip() + "\n... [truncated]"
+        sections.append("OCR Text (truncated):\n" + trimmed_ocr)
 
     return "\n\n".join(sections)
 
@@ -326,7 +341,79 @@ def _extract_query_terms(query: str) -> list[str]:
     return unique
 
 
-def _search_structured_financial_records(query: str, limit: int = 5) -> list[str]:
+def _detect_folder_filter(query: str) -> str | None:
+    lowered = str(query or "").lower()
+    if "payment voucher" in lowered or "payment vouchers" in lowered:
+        return "Payment Voucher"
+    if "disbursement voucher" in lowered or "disbursement vouchers" in lowered:
+        return "Disbursement Voucher"
+    return None
+
+
+def _strip_ocr_section(text: str) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+
+    lowered = cleaned.lower()
+    markers = ["\n\nocr text", "\nocr text"]
+    cut_idx = -1
+    for marker in markers:
+        idx = lowered.find(marker)
+        if idx != -1:
+            cut_idx = idx
+            break
+
+    if cut_idx != -1:
+        cleaned = cleaned[:cut_idx].rstrip()
+
+    max_chars = 900
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rstrip() + "\n... [truncated]"
+
+    return cleaned
+
+
+def _format_db_summary_line(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+
+    filename = ""
+    if text.startswith("[DB:") and "]" in text:
+        filename = text.split("]", 1)[0].replace("[DB:", "").strip()
+
+    parts = [part.strip() for part in text.split("|")]
+    fields: dict[str, str] = {}
+    for part in parts:
+        if ":" not in part:
+            continue
+        key, value = part.split(":", 1)
+        key = key.strip().lower().replace(" ", "_")
+        value = value.strip()
+        if key and value:
+            fields[key] = value
+
+    doc_type = fields.get("document_type", "Document")
+    reference = fields.get("reference", "Reference unavailable")
+    vendor = fields.get("vendor", "Vendor unavailable")
+    amount = fields.get("amount", "Amount unavailable")
+    doc_date = fields.get("document_date", "Date unavailable")
+
+    # Prefer voucher date over created_at for readability.
+    date_out = doc_date
+    if date_out.lower() in {"not found", "unknown", "date unavailable"}:
+        date_out = fields.get("created_at", date_out)
+
+    file_out = f" (file: {filename})" if filename else ""
+    return f"{doc_type} — {reference} — {vendor} — PHP {amount} — {date_out}{file_out}"
+
+
+def _search_structured_financial_records(
+    query: str,
+    limit: int = 5,
+    folder_filter: str | None = None,
+) -> list[str]:
     terms = _extract_query_terms(query)
     if not terms:
         return []
@@ -348,7 +435,8 @@ def _search_structured_financial_records(query: str, limit: int = 5) -> list[str
             ) AS field_summary
         FROM document_uploads d
         LEFT JOIN extracted_fields ef ON ef.document_id = d.id
-        WHERE d.filename ILIKE ANY(%s)
+        WHERE (
+            d.filename ILIKE ANY(%s)
             OR COALESCE(d.ocr_text, '') ILIKE ANY(%s)
             OR EXISTS (
                 SELECT 1
@@ -356,15 +444,26 @@ def _search_structured_financial_records(query: str, limit: int = 5) -> list[str
                 WHERE x.document_id = d.id
                   AND COALESCE(NULLIF(x.corrected_value, ''), NULLIF(x.extracted_value, ''), '') ILIKE ANY(%s)
             )
+        )
+            {folder_clause}
         GROUP BY d.id, d.filename, d.folder, d.created_at
         ORDER BY d.created_at DESC
         LIMIT %s
     """
 
+    folder_clause = ""
+    params: list[object] = [patterns, patterns, patterns]
+    if folder_filter:
+        folder_clause = " AND d.folder = %s"
+        params.append(folder_filter)
+
+    sql = sql.format(folder_clause=folder_clause)
+    params.append(limit)
+
     try:
         with psycopg.connect(**_get_db_config()) as conn:
             with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
-                cur.execute(sql, (patterns, patterns, patterns, limit))
+                cur.execute(sql, tuple(params))
                 rows = cur.fetchall()
     except Exception:
         return []
@@ -384,6 +483,7 @@ def _search_structured_financial_records(query: str, limit: int = 5) -> list[str
 
 def financial_document_search(query: str):
     queries = [query]
+    folder_filter = _detect_folder_filter(query)
     try:
         raw_queries = _get_query_generator().invoke({"question": query})
         generated = [q.strip() for q in raw_queries.split("\n") if q.strip()]
@@ -392,33 +492,52 @@ def financial_document_search(query: str):
         # Fall back to the user's query if query expansion is unavailable.
         pass
 
-    all_results = []
-    seen = set()
+    seen: set[str] = set()
+    db_results: list[str] = []
+    for q in queries:
+        for item in _search_structured_financial_records(q, limit=5, folder_filter=folder_filter):
+            if item in seen:
+                continue
+            db_results.append(item)
+            seen.add(item)
+        if len(db_results) >= 6:
+            break
 
+    # Prefer structured DB summaries (extracted fields) to keep responses readable.
+    if db_results:
+        formatted_items: list[str] = []
+        for item in db_results[:6]:
+            line = _format_db_summary_line(item)
+            if line:
+                formatted_items.append(f"- {line}")
+
+        if not formatted_items:
+            return "\n\n".join(db_results[:6])
+
+        filter_label = folder_filter.lower() if folder_filter else "documents"
+        intro = f"Here are the {filter_label} I found in the database ({len(formatted_items)}):"
+        return "\n\n".join([intro, "\n".join(formatted_items)])
+
+    vector_results: list[str] = []
     try:
         retriever = _get_retriever()
         for q in queries:
             for doc in retriever.invoke(q):
-                content = doc.page_content.strip()
+                content = _strip_ocr_section(doc.page_content)
                 if not content or content in seen:
                     continue
                 source = os.path.basename(doc.metadata.get("source", "Unknown Source"))
-                all_results.append(f"[{source}] {content}")
+                vector_results.append(f"[{source}] {content}")
                 seen.add(content)
+            if len(vector_results) >= 4:
+                break
     except Exception:
-        pass
-
-    for q in queries:
-        for item in _search_structured_financial_records(q, limit=5):
-            if item in seen:
-                continue
-            all_results.append(item)
-            seen.add(item)
+        vector_results = []
 
     return (
-        "\n\n".join(all_results[:8])
-        if all_results
-        else "No financial records found in the vector index or PostgreSQL document tables."
+        "\n\n".join(vector_results[:4])
+        if vector_results
+        else "No financial records found in PostgreSQL yet. Please upload/process documents first."
     )
 
 

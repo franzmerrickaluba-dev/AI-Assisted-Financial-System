@@ -4,17 +4,149 @@ import logoAIsquared from '../assets/AI_assisted_Logo.png'
 import chatInterfacePreviewGif from '../assets/home-chat-interface-preview.gif'
 import promptPoliciesPreviewGif from '../assets/home-prompt-policies-preview.gif'
 import documentSearchPreviewGif from '../assets/home-document-search-preview.gif'
+import sourceLinkPreviewVideo from '../assets/sourcelink.mp4'
 import { clearAuthSession, getCurrentIdentity, getDisplayNameFromIdentity } from '../auth/rbac'
+import { CurrentUserAvatar } from '../components/ProfileAvatar'
 import './homePage.css'
+
+const documentFeatureCards = [
+  {
+    route: '/features/document-intake',
+    label: 'Document Intake System',
+    lines: ['Document Intake', 'System'],
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 7h8" />
+        <path d="M6 12h8" />
+        <path d="M6 17h5" />
+        <path d="M14 10l4 4-4 4" />
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+      </svg>
+    ),
+  },
+  {
+    route: '/features/ocr-evaluation',
+    label: 'OCR Evaluation',
+    lines: ['OCR Evaluation'],
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="7" y="5" width="10" height="14" rx="2" />
+        <path d="M10 9h4" />
+        <path d="M10 12h4" />
+        <path d="M10 15h3" />
+        <path d="M4 8v8" />
+        <path d="M20 8v8" />
+      </svg>
+    ),
+  },
+  {
+    route: '/features/document-classification',
+    label: 'Document Classification',
+    lines: ['Document', 'Classification'],
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 7h4v4H7z" />
+        <path d="M13 13h4v4h-4z" />
+        <path d="M7 13h4v4H7z" />
+        <path d="M13 7h4v4h-4z" />
+      </svg>
+    ),
+  },
+  {
+    route: '/features/field-extraction',
+    label: 'Field Extraction Engine',
+    lines: ['Field Extraction', 'Engine'],
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="8" y="8" width="8" height="8" rx="1.5" />
+        <path d="M12 4v3" />
+        <path d="M12 17v3" />
+        <path d="M4 12h3" />
+        <path d="M17 12h3" />
+      </svg>
+    ),
+  },
+  {
+    route: '/features/review-correction',
+    label: 'Review and Correction',
+    lines: ['Review and', 'Correction'],
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="6" y="5" width="12" height="14" rx="2" />
+        <path d="M9 9h6" />
+        <path d="M9 12h6" />
+        <path d="M9 15h4" />
+        <path d="M16 8l2 2 3-3" />
+      </svg>
+    ),
+  },
+] as const
+
+const workflowFeatureCards = [
+  {
+    label: 'Duplicate Detection',
+    lines: ['Duplicate Detection'],
+    route: '/features/duplicate-detection',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="7" width="10" height="10" rx="2" />
+        <rect x="9" y="5" width="10" height="10" rx="2" />
+      </svg>
+    ),
+  },
+  {
+    label: 'Missing Field Alerts',
+    lines: ['Missing Field Alerts'],
+    route: '/features/missing-field-alerts',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 4 4 18h16L12 4Z" />
+        <path d="M12 9v4" />
+        <path d="M12 16h.01" />
+      </svg>
+    ),
+  },
+  {
+    label: 'Mismatch Checks',
+    lines: ['Mismatch Checks'],
+    route: '/features/mismatch-checks',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 7h10" />
+        <path d="M7 12h6" />
+        <path d="M7 17h10" />
+        <path d="M16 10l3 3" />
+        <path d="M19 10l-3 3" />
+      </svg>
+    ),
+  },
+] as const
+
+const governanceFeatureCards = [
+  {
+    label: 'Role Based Access',
+    lines: ['Role Based Access'],
+    route: '/features/role-based-access',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 4 6 7v5c0 4 2.8 6.6 6 8 3.2-1.4 6-4 6-8V7l-6-3Z" />
+        <path d="M12 10a2 2 0 1 0 0-.01" />
+        <path d="M9.5 15c.7-1.1 1.5-1.6 2.5-1.6s1.8.5 2.5 1.6" />
+      </svg>
+    ),
+  },
+] as const
 
 function HomePage() {
   const MISSING_ALERT_QUEUE_ENDPOINT = 'http://localhost:8000/missing-field-alerts/queue'
+  const DUPLICATE_QUEUE_ENDPOINT = 'http://localhost:8000/duplicate-detection/queue'
   const navigate = useNavigate()
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
   const [notificationStatus, setNotificationStatus] = useState<
     'idle' | 'loading' | 'ready' | 'error'
   >('idle')
+  const [duplicateStatus, setDuplicateStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [missingAlerts, setMissingAlerts] = useState<
     Array<{
       id: number
@@ -24,11 +156,12 @@ function HomePage() {
       status: string
     }>
   >([])
+  const [duplicateSummary, setDuplicateSummary] = useState<{ total: number }>({ total: 0 })
   const notificationMenuRef = useRef<HTMLDivElement | null>(null)
   const assistantFeatureListRef = useRef<HTMLDivElement | null>(null)
   const assistantFeatureRefs = useRef<Array<HTMLDivElement | null>>([])
   const [revealedAssistantFeatures, setRevealedAssistantFeatures] = useState<boolean[]>(
-    () => Array(6).fill(false)
+    () => Array(4).fill(false)
   )
   const [activeModule, setActiveModule] = useState<
     | 'document'
@@ -41,17 +174,9 @@ function HomePage() {
   >('document')
   const identity = getCurrentIdentity()
   const displayName = getDisplayNameFromIdentity(identity)
-  const profileInitials =
-    displayName
-      .split(/[\s._-]+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((chunk) => chunk[0]?.toUpperCase() ?? '')
-      .join('') || 'GU'
-
   useEffect(() => {
     if (activeModule !== 'assistant') {
-      setRevealedAssistantFeatures(Array(6).fill(false))
+      setRevealedAssistantFeatures(Array(4).fill(false))
       return
     }
 
@@ -100,10 +225,28 @@ function HomePage() {
     }
   }
 
+  const loadDuplicateSummary = async () => {
+    try {
+      setDuplicateStatus('loading')
+      const response = await fetch(DUPLICATE_QUEUE_ENDPOINT)
+      if (!response.ok) {
+        throw new Error('Failed to load duplicate detection queue')
+      }
+      const data = await response.json()
+      const total = Number(data?.queue?.total || 0)
+      setDuplicateSummary({ total })
+      setDuplicateStatus('ready')
+    } catch {
+      setDuplicateStatus('error')
+    }
+  }
+
   useEffect(() => {
     loadMissingAlerts()
+    loadDuplicateSummary()
     const refreshTimer = window.setInterval(() => {
       loadMissingAlerts()
+      loadDuplicateSummary()
     }, 15000)
     return () => window.clearInterval(refreshTimer)
   }, [])
@@ -125,36 +268,22 @@ function HomePage() {
         <h2>document-processing</h2>
         <p className="home-panel-subtitle">Features</p>
         <div className="feature-grid">
-          <button
-            type="button"
-            onClick={() => navigate('/features/document-intake')}
-          >
-            Document Intake System
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/features/ocr-evaluation')}
-          >
-            OCR Evaluation
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/features/document-classification')}
-          >
-            Document Classification
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/features/field-extraction')}
-          >
-            Field Extraction Engine
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/features/review-correction')}
-          >
-            Review and Correction
-          </button>
+          {documentFeatureCards.map((card) => (
+            <button
+              key={card.route}
+              type="button"
+              className="feature-card-button"
+              onClick={() => navigate(card.route)}
+              aria-label={card.label}
+            >
+              <span className="feature-card-icon">{card.icon}</span>
+              <span className="feature-card-label">
+                {card.lines.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </span>
+            </button>
+          ))}
         </div>
         <p>
           Upload documents, extract key fields, validate results, and correct
@@ -183,9 +312,7 @@ function HomePage() {
                     <li>Chat Interface</li>
                     <li>Prompt Policies</li>
                     <li>Source Link Answers</li>
-                    <li>Document Search</li>
-                    <li>Knowledge Look</li>
-                    <li>Filters Facets</li>
+                    <li>Document Search &amp; Knowledge Lookup</li>
                   </ul>
                 </div>
               </div>
@@ -301,7 +428,16 @@ function HomePage() {
               </p>
             </div>
             <div className="assistant-feature-media assistant-feature-media-source-linked-answers">
-              Photo/video preview
+              <video
+                className="assistant-feature-media-image"
+                src={sourceLinkPreviewVideo}
+                autoPlay
+                muted
+                loop
+                playsInline
+              >
+                Your browser does not support the source link preview video.
+              </video>
             </div>
           </div>
           <div
@@ -315,19 +451,19 @@ function HomePage() {
           >
             <div className="assistant-feature-copy">
               <h4>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 15 }}>
-                  Document Search
+                <span className="assistant-type-line" style={{ ['--chars' as string]: 34 }}>
+                  Document Search &amp; Knowledge Lookup
                 </span>
               </h4>
               <p>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 39 }}>
+                <span className="assistant-type-line" style={{ ['--chars' as string]: 43 }}>
                   Instantly find invoices, vouchers, and
                 </span>
                 <span className="assistant-type-line" style={{ ['--chars' as string]: 45 }}>
-                  contracts with smart search that understands
+                  contracts with smart search and extract key
                 </span>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 29 }}>
-                  incomplete or varied inputs.
+                <span className="assistant-type-line" style={{ ['--chars' as string]: 43 }}>
+                  insights from your data for faster review.
                 </span>
               </p>
             </div>
@@ -335,70 +471,8 @@ function HomePage() {
               <img
                 className="assistant-feature-media-image"
                 src={documentSearchPreviewGif}
-                alt="Document Search preview"
+                alt="Document Search and Knowledge Lookup preview"
               />
-            </div>
-          </div>
-          <div
-            className={`assistant-feature-item ${
-              revealedAssistantFeatures[4] ? 'is-revealed' : ''
-            } assistant-feature-knowledge-lookup`}
-            data-feature-index={4}
-            ref={(node) => {
-              assistantFeatureRefs.current[4] = node
-            }}
-          >
-            <div className="assistant-feature-copy">
-              <h4>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 16 }}>
-                  Knowledge Lookup
-                </span>
-              </h4>
-              <p>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 44 }}>
-                  Extract key facts and insights from your data
-                </span>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 41 }}>
-                  to speed up audits, reporting, and anomaly
-                </span>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 10 }}>
-                  detection.
-                </span>
-              </p>
-            </div>
-            <div className="assistant-feature-media assistant-feature-media-knowledge-lookup">
-              Photo/video preview
-            </div>
-          </div>
-          <div
-            className={`assistant-feature-item ${
-              revealedAssistantFeatures[5] ? 'is-revealed' : ''
-            } assistant-feature-filters-facets`}
-            data-feature-index={5}
-            ref={(node) => {
-              assistantFeatureRefs.current[5] = node
-            }}
-          >
-            <div className="assistant-feature-copy">
-              <h4>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 17 }}>
-                  Filters &amp; Facets
-                </span>
-              </h4>
-              <p>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 40 }}>
-                  Quickly narrow results by vendor, date,
-                </span>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 41 }}>
-                  amount, or type to find exactly what
-                </span>
-                <span className="assistant-type-line" style={{ ['--chars' as string]: 22 }}>
-                  you need in seconds.
-                </span>
-              </p>
-            </div>
-            <div className="assistant-feature-media assistant-feature-media-filters-facets">
-              Photo/video preview
             </div>
           </div>
         </div>
@@ -409,16 +483,22 @@ function HomePage() {
         <h2>Workflow and Exception Detection</h2>
         <p className="home-panel-subtitle">Features</p>
         <div className="feature-grid">
-          <button type="button">Duplicate Detection</button>
-          <div className="feature-grid-static" aria-disabled="true">
-            Missing Field Alerts
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate('/features/mismatch-checks')}
-          >
-            Mismatch Checks
-          </button>
+          {workflowFeatureCards.map((card) => (
+            <button
+              key={card.label}
+              type="button"
+              className="feature-card-button"
+              onClick={() => navigate(card.route)}
+              aria-label={card.label}
+            >
+              <span className="feature-card-icon">{card.icon}</span>
+              <span className="feature-card-label">
+                {card.lines.map((line: string) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </span>
+            </button>
+          ))}
         </div>
         <p>Detect anomalies and route exceptions for review.</p>
       </div>
@@ -428,16 +508,27 @@ function HomePage() {
         <h2>Governance and Security</h2>
         <p className="home-panel-subtitle">Features</p>
         <div className="feature-grid">
-          <button
-            type="button"
-            onClick={() => navigate('/features/role-based-access')}
-          >
-            Role Based Access
-          </button>
-          <button type="button">Audit Logs</button>
-          <button type="button">Prompt Versioning</button>
+          {governanceFeatureCards.map((card) => (
+            <button
+              key={card.label}
+              type="button"
+              className="feature-card-button"
+              onClick={() => navigate(card.route)}
+              aria-label={card.label}
+            >
+              <span className="feature-card-icon">{card.icon}</span>
+              <span className="feature-card-label">
+                {card.lines.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </span>
+            </button>
+          ))}
         </div>
-        <p>Keep the system secure with roles, logs, and audit trails.</p>
+        <p>
+          Keep the system secure with role-based access, prompt version
+          control, audit logs, and clear audit trails.
+        </p>
       </div>
     ),
     integration: (
@@ -457,9 +548,9 @@ function HomePage() {
         <h2>Project Mobilization</h2>
         <p className="home-panel-subtitle">Features</p>
         <div className="feature-grid">
-          <button type="button">Repository Setup</button>
-          <button type="button">Task Board</button>
-          <button type="button">Document Taxonomy</button>
+          <button type="button" onClick={() => navigate('/features/repository-setup')}>Repository Setup</button>
+          <button type="button" onClick={() => navigate('/features/task-board')}>Task Board</button>
+          <button type="button" onClick={() => navigate('/features/document-taxonomy')}>Document Taxonomy</button>
         </div>
         <p>Establish governance, scope, and the working environment.</p>
       </div>
@@ -493,7 +584,7 @@ function HomePage() {
         <nav className="home-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+              <a href="#">Docs</a>
         </nav>
         <div className="home-actions">
           <div className="home-notification-wrap" ref={notificationMenuRef}>
@@ -506,6 +597,7 @@ function HomePage() {
                 setIsNotificationOpen((prev) => !prev)
                 if (!isNotificationOpen) {
                   loadMissingAlerts()
+                  loadDuplicateSummary()
                 }
               }}
             >
@@ -517,12 +609,59 @@ function HomePage() {
                 <path d="M12 4a4 4 0 0 0-4 4v1.2c0 .8-.28 1.58-.8 2.16L6 12.8V14h12v-1.2l-1.2-1.44A3.36 3.36 0 0 1 16 9.2V8a4 4 0 0 0-4-4Z" />
                 <path d="M10 16a2 2 0 1 0 4 0" />
               </svg>
-              {missingAlerts.length > 0 && (
+              {missingAlerts.length > 0 || duplicateSummary.total > 0 ? (
                 <span className="home-notification-badge" />
-              )}
+              ) : null}
             </button>
             {isNotificationOpen && (
               <div className="home-notification-menu">
+                <div className="home-notification-menu-header">
+                  <strong>Notifications</strong>
+                  <span>{missingAlerts.length + Number(duplicateSummary.total || 0)}</span>
+                </div>
+
+                <div className="home-notification-menu-header" style={{ marginTop: 10 }}>
+                  <strong>Duplicate Uploads</strong>
+                  <span>{duplicateSummary.total}</span>
+                </div>
+                <div className="home-notification-menu-list">
+                  {duplicateStatus === 'loading' && (
+                    <p className="home-notification-empty">Loading duplicates...</p>
+                  )}
+                  {duplicateStatus === 'error' && (
+                    <p className="home-notification-empty">Unable to load duplicates right now.</p>
+                  )}
+                  {duplicateStatus === 'ready' && duplicateSummary.total === 0 && (
+                    <p className="home-notification-empty">No duplicate uploads.</p>
+                  )}
+                  {duplicateStatus === 'ready' && duplicateSummary.total > 0 && (
+                    <button
+                      type="button"
+                      className="home-notification-item"
+                      onClick={() => {
+                        setIsNotificationOpen(false)
+                        navigate('/features/duplicate-detection')
+                      }}
+                    >
+                      <div>
+                        <p>Duplicate Detection</p>
+                        <span>Review and delete duplicate uploads</span>
+                      </div>
+                      <em>{duplicateSummary.total} flagged</em>
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="home-notification-open-all"
+                  onClick={() => {
+                    setIsNotificationOpen(false)
+                    navigate('/features/duplicate-detection')
+                  }}
+                >
+                  Open Duplicate Detection
+                </button>
+
                 <div className="home-notification-menu-header">
                   <strong>Missing Field Alerts</strong>
                   <span>{missingAlerts.length}</span>
@@ -576,24 +715,44 @@ function HomePage() {
             className="home-profile"
             type="button"
             aria-label="Profile"
-            onClick={() => setIsProfileOpen((prev) => !prev)}
+            onClick={() => {
+              setIsProfileOpen((prev) => {
+                return !prev
+              })
+            }}
           >
-            <span className="home-profile-initials">{profileInitials}</span>
+            <CurrentUserAvatar className="home-profile-initials" ariaLabel="Profile" />
           </button>
           {isProfileOpen && (
             <div className="home-profile-menu">
               <p className="home-profile-name">{displayName || 'Viewer'}</p>
-              <button
-                className="home-logout"
-                type="button"
-                onClick={() => {
-                  clearAuthSession()
-                  setIsProfileOpen(false)
-                  navigate('/login')
-                }}
-              >
-                Log out
-              </button>
+              <div className="home-profile-actions">
+                <button
+                  className="home-settings-trigger"
+                  type="button"
+                  aria-label="Open settings"
+                  onClick={() => {
+                    setIsProfileOpen(false)
+                    navigate('/settings')
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="home-settings-icon">
+                    <path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4Z" />
+                    <path d="M4.9 13.2v-2.4l2-.5c.2-.6.5-1.1.9-1.6L6.7 7l1.7-1.7 1.7 1.1c.5-.3 1-.6 1.6-.8l.5-2h2.4l.5 2c.6.2 1.1.5 1.6.8l1.7-1.1L20.3 7l-1.1 1.7c.4.5.7 1 .9 1.6l2 .5v2.4l-2 .5c-.2.6-.5 1.1-.9 1.6l1.1 1.7-1.7 1.7-1.7-1.1c-.5.3-1 .6-1.6.8l-.5 2h-2.4l-.5-2c-.6-.2-1.1-.5-1.6-.8l-1.7 1.1-1.7-1.7 1.1-1.7c-.4-.5-.7-1-.9-1.6l-2-.5Z" />
+                  </svg>
+                </button>
+                <button
+                  className="home-logout"
+                  type="button"
+                  onClick={() => {
+                    clearAuthSession()
+                    setIsProfileOpen(false)
+                    navigate('/login')
+                  }}
+                >
+                  Log out
+                </button>
+              </div>
             </div>
           )}
         </div>

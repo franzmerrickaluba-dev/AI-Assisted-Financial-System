@@ -148,6 +148,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin', 'employee')),
   job_title TEXT NOT NULL DEFAULT 'Operation Staff',
+  job_titles TEXT[] NOT NULL DEFAULT ARRAY['Operation Staff'],
+  profile_image_data TEXT,
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW()
 );
@@ -155,5 +157,47 @@ CREATE TABLE IF NOT EXISTS users (
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT 'Operation Staff';
 
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS job_titles TEXT[] NOT NULL DEFAULT ARRAY['Operation Staff'];
+
+UPDATE users
+SET job_titles = ARRAY[job_title]
+WHERE job_titles IS NULL OR array_length(job_titles, 1) IS NULL;
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS profile_image_data TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_users_email
   ON users (email);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id SERIAL PRIMARY KEY,
+  creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  assignee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'TODO' CHECK (status IN ('TODO', 'IN_PROGRESS', 'COMPLETED')),
+  deadline TIMESTAMP,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks (assignee_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_creator ON tasks (creator_id);
+
+CREATE TABLE IF NOT EXISTS document_taxonomy (
+  id SERIAL PRIMARY KEY,
+  category TEXT NOT NULL UNIQUE,
+  description TEXT,
+  naming_convention TEXT,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+INSERT INTO document_taxonomy (category, description, naming_convention)
+VALUES 
+  ('Disbursement Voucher', 'Documents related to funds paid out.', 'DV-YYYY-MM-DD-####'),
+  ('Payment Voucher', 'Documents confirming payment has been made.', 'PV-YYYY-MM-DD-####'),
+  ('Invoice', 'Commercial documents issued by a seller to a buyer.', 'INV-####'),
+  ('Purchase Order', 'Commercial document issued by a buyer to a seller.', 'PO-####')
+ON CONFLICT (category) DO NOTHING;

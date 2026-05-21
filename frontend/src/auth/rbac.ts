@@ -6,13 +6,22 @@ export type StoredAccount = {
   email: string
   role: AssignableRole
   jobTitle: string
+  jobTitles?: string[]
+  profileImageData?: string | null
+}
+
+export type RegisteredAccount = StoredAccount & {
+  createdAt?: string
+  updatedAt?: string
 }
 
 type AuthSession = {
+  id: number
   name: string
   email: string
   role: AppRole
   jobTitle: string
+  profileImageData?: string | null
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:8000'
@@ -41,7 +50,7 @@ function readSession(): AuthSession | null {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as AuthSession
-    if (!parsed?.email || !parsed?.role) return null
+    if (!parsed?.email || !parsed?.role || typeof parsed?.id !== 'number') return null
     return parsed
   } catch {
     return null
@@ -86,19 +95,23 @@ export function resolveRoleFromIdentity(identity: string): AppRole {
 }
 
 export function setAuthSession(
+  id: number,
   identity: string,
   roleOverride?: AppRole,
   nameOverride?: string,
-  jobTitleOverride?: string
+  jobTitleOverride?: string,
+  profileImageDataOverride?: string | null
 ): AppRole {
   const role = roleOverride ?? resolveRoleFromIdentity(identity)
   const name = nameOverride?.trim() || getDisplayNameFromIdentity(identity)
   const jobTitle = jobTitleOverride?.trim() || ''
   persistSession({
+    id,
     name,
     email: normalizeEmail(identity),
     role,
     jobTitle,
+    profileImageData: profileImageDataOverride ?? null,
   })
   return role
 }
@@ -107,6 +120,10 @@ export function clearAuthSession(): void {
   sessionStorage.removeItem(SESSION_KEY)
   clearLegacyLocalStorage()
   window.dispatchEvent(new CustomEvent(AUTH_SESSION_CHANGED_EVENT))
+}
+
+export function getCurrentUser(): AuthSession | null {
+  return readSession()
 }
 
 export function getCurrentIdentity(): string {
@@ -125,6 +142,19 @@ export function getCurrentJobTitle(): string {
   return readSession()?.jobTitle || ''
 }
 
+export function getCurrentProfileImage(): string {
+  return readSession()?.profileImageData || ''
+}
+
+export function updateCurrentSessionProfileImage(profileImageData: string | null): void {
+  const session = readSession()
+  if (!session) return
+  persistSession({
+    ...session,
+    profileImageData: profileImageData || null,
+  })
+}
+
 export async function findAccountByEmail(email: string): Promise<StoredAccount | null> {
   const payload = await postJson<{ exists: boolean; user: any | null }>(
     '/auth/check-email',
@@ -137,6 +167,8 @@ export async function findAccountByEmail(email: string): Promise<StoredAccount |
     email: payload.user.email,
     role: payload.user.role === 'admin' ? 'admin' : 'employee',
     jobTitle: payload.user.job_title || '',
+    jobTitles: Array.isArray(payload.user.job_titles) ? payload.user.job_titles : undefined,
+    profileImageData: payload.user.profile_image_data || null,
   }
 }
 
@@ -146,6 +178,7 @@ export async function registerAccount(payload: {
   password: string
   role: AssignableRole
   jobTitle: string
+  jobTitles?: string[]
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     await postJson<{ user: any }>('/auth/register', {
@@ -154,6 +187,7 @@ export async function registerAccount(payload: {
       password: payload.password,
       role: payload.role,
       job_title: payload.jobTitle,
+      job_titles: payload.jobTitles,
     })
     return { ok: true }
   } catch (error) {
@@ -177,10 +211,61 @@ export async function authenticateWithPassword(
       email: payload.user.email,
       role: payload.user.role === 'admin' ? 'admin' : 'employee',
       jobTitle: payload.user.job_title || '',
+      jobTitles: Array.isArray(payload.user.job_titles) ? payload.user.job_titles : undefined,
+      profileImageData: payload.user.profile_image_data || null,
     }
   } catch {
     return null
   }
+}
+
+export async function listRegisteredAccounts(): Promise<RegisteredAccount[]> {
+  const response = await fetch(`${API_BASE}/auth/users`)
+  if (!response.ok) {
+    throw new Error(`Unable to load users (${response.status})`)
+  }
+  const payload = (await response.json()) as { users?: Array<any> }
+  return (payload.users || []).map((user) => ({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role === 'admin' ? 'admin' : 'employee',
+    jobTitle: user.job_title || '',
+    jobTitles: Array.isArray(user.job_titles) ? user.job_titles : undefined,
+    profileImageData: user.profile_image_data || null,
+    createdAt: user.created_at,
+    updatedAt: user.updated_at,
+  }))
+}
+
+export async function updateProfileImage(
+  email: string,
+  profileImageData: string | null
+): Promise<StoredAccount | null> {
+  const payload = await postJson<{ user: any }>('/auth/profile-image', {
+    email: normalizeEmail(email),
+    profile_image_data: profileImageData,
+  })
+  if (!payload.user) return null
+  const account: StoredAccount = {
+    id: payload.user.id,
+    name: payload.user.name,
+    email: payload.user.email,
+    role: payload.user.role === 'admin' ? 'admin' : 'employee',
+    jobTitle: payload.user.job_title || '',
+    jobTitles: Array.isArray(payload.user.job_titles) ? payload.user.job_titles : undefined,
+    profileImageData: payload.user.profile_image_data || null,
+  }
+  const currentSession = readSession()
+  if (currentSession && normalizeEmail(currentSession.email) === normalizeEmail(email)) {
+    persistSession({
+      ...currentSession,
+      name: account.name,
+      jobTitle: account.jobTitle,
+      profileImageData: account.profileImageData || null,
+    })
+  }
+  return account
 }
 
 export function getCurrentRole(): AppRole {
@@ -196,7 +281,7 @@ export function canAccessPath(pathname: string, role: AppRole): boolean {
     return role === 'admin' || role === 'employee'
   }
   if (pathname.startsWith('/features')) {
-    return role === 'admin'
+    return role === 'admin' || role === 'employee'
   }
   return true
 }

@@ -1,12 +1,14 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import logoAIsquared from '../../../assets/AI_assisted_Logo.png'
+import { CurrentUserAvatar } from '../../../components/ProfileAvatar'
 import './documentIntake.css'
 
 function DocumentIntake() {
   const OCR_ENDPOINT = 'http://localhost:8000/ocr'
   const EXTRACT_ENDPOINT = 'http://localhost:8000/extract-fields'
   const UPLOADS_ENDPOINT = 'http://localhost:8000/uploads'
+  const DELETE_UPLOAD_ENDPOINT = 'http://localhost:8000/uploads'
   const MISSING_BY_DOCUMENT_ENDPOINT = 'http://localhost:8000/missing-field-alerts/by-document'
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const bulkFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -20,8 +22,9 @@ function DocumentIntake() {
     status: 'Pending',
   })
   const [recentUploads, setRecentUploads] = useState<
-    { name: string; type: string; status: string; time: string; size: number }[]
+    { id?: number | null; name: string; type: string; status: string; time: string; size: number }[]
   >([])
+  const [deletingUploadIds, setDeletingUploadIds] = useState<Set<number>>(() => new Set())
   const [showOcrText, setShowOcrText] = useState(false)
   const [ocrText, setOcrText] = useState('')
   const [isBulkUploading, setIsBulkUploading] = useState(false)
@@ -143,6 +146,7 @@ function DocumentIntake() {
       const data = await response.json()
       setRecentUploads(
         (data.uploads || []).map((item: any) => ({
+          id: item.id,
           name: item.filename,
           type: item.folder ?? 'Other Documents',
           status: 'Stored',
@@ -152,6 +156,33 @@ function DocumentIntake() {
       )
     } catch {
       // Ignore in demo mode.
+    }
+  }
+
+  const deleteUpload = async (uploadId: number) => {
+    const shouldDelete = window.confirm('Delete this uploaded file? This cannot be undone.')
+    if (!shouldDelete) return
+
+    setDeletingUploadIds((current) => {
+      const next = new Set(current)
+      next.add(uploadId)
+      return next
+    })
+
+    try {
+      const response = await fetch(`${DELETE_UPLOAD_ENDPOINT}/${uploadId}`, { method: 'DELETE' })
+      if (!response.ok) {
+        throw new Error('Failed to delete upload')
+      }
+      await loadUploads()
+    } catch {
+      await loadUploads()
+    } finally {
+      setDeletingUploadIds((current) => {
+        const next = new Set(current)
+        next.delete(uploadId)
+        return next
+      })
     }
   }
 
@@ -175,6 +206,7 @@ function DocumentIntake() {
     })
     setRecentUploads((prev) => [
       {
+        id: null,
         name: file.name,
         type,
         status: 'Pending',
@@ -337,11 +369,11 @@ function DocumentIntake() {
         <nav className="intake-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+          <a href="#">Docs</a>
         </nav>
         <div className="intake-actions">
           <button className="intake-profile" type="button" aria-label="Profile">
-            <span></span>
+            <CurrentUserAvatar className="intake-profile-avatar" ariaLabel="Current user profile" />
           </button>
         </div>
       </header>
@@ -494,12 +526,13 @@ function DocumentIntake() {
                   <th>Type</th>
                   <th>Status</th>
                   <th>Uploaded</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {recentUploads.length === 0 ? (
                   <tr>
-                    <td colSpan={4}>No uploads yet</td>
+                    <td colSpan={5}>No uploads yet</td>
                   </tr>
                 ) : (
                   recentUploads.map((item, index) => (
@@ -508,6 +541,22 @@ function DocumentIntake() {
                       <td>{item.type}</td>
                       <td>{item.status}</td>
                       <td>{item.time}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="intake-trash"
+                          aria-label={`Delete ${item.name}`}
+                          disabled={!item.id || deletingUploadIds.has(item.id)}
+                          onClick={() => {
+                            if (!item.id) return
+                            deleteUpload(item.id)
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm1 6h2v9h-2V9Zm4 0h2v9h-2V9ZM7 9h2v9H7V9Z" />
+                          </svg>
+                        </button>
+                      </td>
                     </tr>
                   ))
                 )}

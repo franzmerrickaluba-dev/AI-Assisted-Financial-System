@@ -143,7 +143,7 @@ def _get_user_by_email(email: str) -> dict[str, Any] | None:
         with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, full_name, email, password_hash, role, job_title, created_at, updated_at
+                SELECT id, full_name, email, password_hash, role, job_title, job_titles, profile_image_data, created_at, updated_at
                 FROM users
                 WHERE LOWER(email) = %s
                 LIMIT 1
@@ -153,6 +153,35 @@ def _get_user_by_email(email: str) -> dict[str, Any] | None:
             return cur.fetchone()
 
 
+def _coerce_job_titles(payload: dict[str, Any], fallback: str) -> list[str]:
+    raw = payload.get("job_titles")
+    if raw is None:
+        raw = payload.get("jobTitles")
+    if raw is None:
+        raw = payload.get("roles")
+
+    titles: list[str] = []
+    if isinstance(raw, list):
+        titles = [str(item) for item in raw if str(item or "").strip()]
+    elif isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned:
+            titles = [chunk.strip() for chunk in cleaned.split(",") if chunk.strip()]
+
+    if not titles:
+        titles = [fallback]
+    # Preserve order but de-dupe (case-insensitive)
+    seen: set[str] = set()
+    normalized: list[str] = []
+    for title in titles:
+        key = title.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        normalized.append(title)
+    return normalized
+
+
 def _serialize_user(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -160,9 +189,24 @@ def _serialize_user(row: dict[str, Any]) -> dict[str, Any]:
         "email": row["email"],
         "role": row["role"],
         "job_title": row.get("job_title") or "",
+        "job_titles": row.get("job_titles") or ([row.get("job_title")] if row.get("job_title") else []),
+        "profile_image_data": row.get("profile_image_data") or None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+def _list_user_accounts() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, full_name, email, role, job_title, job_titles, profile_image_data, created_at, updated_at
+                FROM users
+                ORDER BY LOWER(full_name) ASC, LOWER(email) ASC
+                """
+            )
+            return cur.fetchall()
 
 
 def _create_user_account(
@@ -171,20 +215,54 @@ def _create_user_account(
     password: str,
     role: str,
     job_title: str,
+    job_titles: list[str] | None = None,
 ) -> dict[str, Any]:
     normalized_email = _normalize_email(email)
     normalized_role = _normalize_role(role)
     normalized_job_title = _normalize_job_title(job_title)
+    normalized_job_titles = [
+        _normalize_job_title(title)
+        for title in (job_titles or [normalized_job_title])
+        if str(title or "").strip()
+    ]
+    if not normalized_job_titles:
+        normalized_job_titles = [normalized_job_title]
     password_hash = _hash_password(password)
     with get_conn() as conn:
         with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
             cur.execute(
                 """
-                INSERT INTO users (full_name, email, password_hash, role, job_title)
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING id, full_name, email, role, job_title, created_at, updated_at
+                INSERT INTO users (full_name, email, password_hash, role, job_title, job_titles)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, full_name, email, role, job_title, job_titles, profile_image_data, created_at, updated_at
                 """,
-                (name.strip(), normalized_email, password_hash, normalized_role, normalized_job_title),
+                (
+                    name.strip(),
+                    normalized_email,
+                    password_hash,
+                    normalized_role,
+                    normalized_job_title,
+                    normalized_job_titles,
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return row
+
+
+def _update_user_profile_image(email: str, profile_image_data: str | None) -> dict[str, Any] | None:
+    normalized_email = _normalize_email(email)
+    normalized_image = (profile_image_data or "").strip() or None
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                UPDATE users
+                SET profile_image_data = %s, updated_at = NOW()
+                WHERE LOWER(email) = %s
+                RETURNING id, full_name, email, role, job_title, job_titles, profile_image_data, created_at, updated_at
+                """,
+                (normalized_image, normalized_email),
             )
             row = cur.fetchone()
         conn.commit()
@@ -1785,6 +1863,85 @@ def get_missing_field_alert_by_document(doc_id: int) -> dict[str, Any] | None:
     return get_missing_field_alert_detail(row["id"])
 
 
+def get_duplicate_upload_queue(limit: int = 50) -> dict[str, Any]:
+    limit = max(1, min(int(limit or 50), 200))
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                WITH duplicate_groups AS (
+                    SELECT
+                        filename,
+                        COALESCE(folder, 'Uncategorized') AS folder,
+                        COUNT(*) AS duplicate_count,
+                        MAX(created_at) AS latest_at
+                    FROM document_uploads
+                    GROUP BY filename, COALESCE(folder, 'Uncategorized')
+                    HAVING COUNT(*) > 1
+                ),
+                duplicate_docs AS (
+                    SELECT
+                        d.id,
+                        d.filename,
+                        COALESCE(d.folder, 'Uncategorized') AS folder,
+                        d.created_at
+                    FROM document_uploads d
+                    INNER JOIN duplicate_groups g
+                        ON g.filename = d.filename
+                       AND g.folder = COALESCE(d.folder, 'Uncategorized')
+                )
+                SELECT
+                    g.filename,
+                    g.folder,
+                    g.duplicate_count,
+                    g.latest_at,
+                    JSON_AGG(
+                        JSON_BUILD_OBJECT(
+                            'id', dd.id,
+                            'created_at', dd.created_at
+                        )
+                        ORDER BY dd.created_at DESC
+                    ) AS documents
+                FROM duplicate_groups g
+                INNER JOIN duplicate_docs dd
+                    ON dd.filename = g.filename
+                   AND dd.folder = g.folder
+                GROUP BY g.filename, g.folder, g.duplicate_count, g.latest_at
+                ORDER BY g.latest_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+
+    payment: list[dict[str, Any]] = []
+    disbursement: list[dict[str, Any]] = []
+    other: list[dict[str, Any]] = []
+
+    for row in rows:
+        item = {
+            "filename": row.get("filename"),
+            "folder": row.get("folder"),
+            "count": int(row.get("duplicate_count") or 0),
+            "latest_at": row.get("latest_at"),
+            "documents": row.get("documents") or [],
+        }
+        folder = str(item.get("folder") or "").strip().lower()
+        if folder == "payment voucher":
+            payment.append(item)
+        elif folder == "disbursement voucher":
+            disbursement.append(item)
+        else:
+            other.append(item)
+
+    return {
+        "payment": payment,
+        "disbursement": disbursement,
+        "other": other,
+        "total": len(payment) + len(disbursement) + len(other),
+    }
+
+
 def update_missing_field_alert_status(
     alert_id: int, status: str, notes: str | None = None
 ) -> dict[str, Any] | None:
@@ -1827,6 +1984,109 @@ def update_missing_field_alert_status(
         return None
     return get_missing_field_alert_detail(alert_id)
 
+
+# --- PROJECT MOBILIZATION FEATURES ---
+
+def get_tasks(user_id: int, role: str) -> list[dict[str, Any]]:
+    # CEO and Admin see everything. Employees see only their own.
+    query = """
+        SELECT t.id, t.title, t.description, t.status, t.deadline, t.created_at,
+               u_creator.full_name as creator_name,
+               u_assignee.full_name as assignee_name
+        FROM tasks t
+        JOIN users u_creator ON t.creator_id = u_creator.id
+        JOIN users u_assignee ON t.assignee_id = u_assignee.id
+    """
+    params = []
+    if role not in ('admin', 'ceo', 'vp'):
+        query += " WHERE t.assignee_id = %s"
+        params.append(user_id)
+    
+    query += " ORDER BY t.deadline ASC, t.created_at DESC"
+    
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(query, params)
+            return cur.fetchall()
+
+def create_task(creator_id: int, assignee_id: int, title: str, description: str | None, deadline: str | None):
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                """
+                INSERT INTO tasks (creator_id, assignee_id, title, description, deadline)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (creator_id, assignee_id, title, description, deadline)
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return row
+
+def update_task_status(task_id: int, status: str):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE tasks SET status = %s, updated_at = NOW() WHERE id = %s",
+                (status, task_id)
+            )
+        conn.commit()
+
+def get_taxonomy_data():
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute("SELECT id, category, description, naming_convention FROM document_taxonomy ORDER BY category")
+            return cur.fetchall()
+
+@app.get("/api/tasks")
+def api_get_tasks(user_id: int, role: str) -> JSONResponse:
+    return JSONResponse(jsonable_encoder({"tasks": get_tasks(user_id, role)}))
+
+@app.post("/api/tasks")
+def api_create_task(payload: dict[str, Any]) -> JSONResponse:
+    row = create_task(
+        payload["creator_id"],
+        payload["assignee_id"],
+        payload["title"],
+        payload.get("description"),
+        payload.get("deadline")
+    )
+    return JSONResponse({"id": row["id"]})
+
+@app.patch("/api/tasks/{task_id}")
+def api_update_task(task_id: int, payload: dict[str, Any]) -> JSONResponse:
+    if "status" in payload:
+        update_task_status(task_id, payload["status"])
+    return JSONResponse({"status": "updated"})
+
+@app.delete("/api/tasks/{task_id}")
+def api_delete_task(task_id: int) -> JSONResponse:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+        conn.commit()
+    return JSONResponse({"status": "deleted"})
+
+@app.get("/api/taxonomy")
+def api_get_taxonomy() -> JSONResponse:
+    return JSONResponse(jsonable_encoder({"taxonomy": get_taxonomy_data()}))
+
+@app.get("/api/repository/files")
+def api_get_repository_files() -> JSONResponse:
+    # Group files by folder for Repository Setup
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute("SELECT id, filename, folder, size, created_at FROM document_uploads ORDER BY folder, created_at DESC")
+            rows = cur.fetchall()
+    
+    grouped: dict[str, list] = {}
+    for row in rows:
+        f = row["folder"] or "Unclassified"
+        if f not in grouped: grouped[f] = []
+        grouped[f].append(row)
+    
+    return JSONResponse(jsonable_encoder({"folders": grouped}))
 
 @app.on_event("startup")
 def startup_event() -> None:
@@ -1921,6 +2181,7 @@ def auth_register(payload: dict[str, Any]) -> JSONResponse:
     job_title = _normalize_job_title(
         str(payload.get("job_title") or payload.get("jobTitle") or "Operation Staff")
     )
+    job_titles = _coerce_job_titles(payload, fallback=job_title)
 
     if not name or not email or not password:
         raise HTTPException(status_code=400, detail="Name, email, and password are required.")
@@ -1938,6 +2199,7 @@ def auth_register(payload: dict[str, Any]) -> JSONResponse:
         password=password,
         role=role,
         job_title=job_title,
+        job_titles=job_titles,
     )
     return JSONResponse(jsonable_encoder({"user": _serialize_user(row)}))
 
@@ -1967,6 +2229,30 @@ def auth_check_email(payload: dict[str, Any]) -> JSONResponse:
     if not row:
         return JSONResponse({"exists": False, "user": None})
     return JSONResponse(jsonable_encoder({"exists": True, "user": _serialize_user(row)}))
+
+
+@app.get("/auth/users")
+def auth_users() -> JSONResponse:
+    rows = _list_user_accounts()
+    return JSONResponse(jsonable_encoder({"users": [_serialize_user(row) for row in rows]}))
+
+
+@app.post("/auth/profile-image")
+def auth_profile_image(payload: dict[str, Any]) -> JSONResponse:
+    email = str(payload.get("email") or "").strip()
+    profile_image_data = payload.get("profile_image_data")
+
+    if not email:
+        raise HTTPException(status_code=400, detail="Email is required.")
+
+    if profile_image_data is not None and not isinstance(profile_image_data, str):
+        raise HTTPException(status_code=400, detail="Profile image payload must be a string or null.")
+
+    row = _update_user_profile_image(email, profile_image_data)
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    return JSONResponse(jsonable_encoder({"user": _serialize_user(row)}))
 
 
 @app.get("/mismatch-checks/queue")
@@ -2002,6 +2288,46 @@ def mismatch_checks_update_status(mismatch_id: int, payload: dict[str, Any]) -> 
 def missing_field_alerts_queue() -> JSONResponse:
     sync_all_missing_field_alerts()
     return JSONResponse(jsonable_encoder({"queue": get_missing_field_alert_queue()}))
+
+
+@app.get("/duplicate-detection/queue")
+def duplicate_detection_queue(limit: int = 50) -> JSONResponse:
+    return JSONResponse(jsonable_encoder({"queue": get_duplicate_upload_queue(limit=limit)}))
+
+
+@app.delete("/uploads/{doc_id}")
+def delete_upload(doc_id: int) -> JSONResponse:
+    with get_conn() as conn:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            cur.execute(
+                "SELECT filename FROM document_uploads WHERE id = %s",
+                (doc_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Document not found.")
+
+            cur.execute(
+                "DELETE FROM document_uploads WHERE id = %s RETURNING id",
+                (doc_id,),
+            )
+            deleted = cur.fetchone()
+        conn.commit()
+
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    filename = row.get("filename")
+    try:
+        if filename:
+            file_path = UPLOAD_DIR / str(filename)
+            if file_path.exists():
+                file_path.unlink(missing_ok=True)
+    except Exception:
+        # DB is the source of truth; ignore filesystem cleanup issues.
+        pass
+
+    return JSONResponse(jsonable_encoder({"deleted": True, "id": doc_id}))
 
 
 @app.get("/missing-field-alerts/{alert_id}")

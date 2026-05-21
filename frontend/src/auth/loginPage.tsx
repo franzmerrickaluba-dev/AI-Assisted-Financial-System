@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import logoAIsquared from '../assets/AI_assisted_Logo.png'
 import {
@@ -158,6 +158,12 @@ function loadGoogleScript(): Promise<void> {
   return googleScriptPromise
 }
 
+function getFieldProgressStyle(isFilled: boolean): CSSProperties {
+  return {
+    '--field-progress': isFilled ? '100%' : '0%',
+  } as CSSProperties
+}
+
 function LoginPage() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -266,6 +272,13 @@ function LoginPage() {
     return ROLE_OPTIONS.find((item) => item.value === firstRole)?.label ?? 'Operation Staff'
   }, [registerRoles])
 
+  const registerRoleLabels = useMemo(() => {
+    if (registerRoles.length === 0) return []
+    return registerRoles.map(
+      (role) => ROLE_OPTIONS.find((item) => item.value === role)?.label ?? role
+    )
+  }, [registerRoles])
+
   const setNoticeMessage = (message: string, tone: NoticeTone) => {
     setNotice(message)
     setNoticeTone(tone)
@@ -311,7 +324,14 @@ function LoginPage() {
       setNoticeMessage('Invalid email or password.', 'error')
       return
     }
-    setAuthSession(account.email, account.role, account.name, account.jobTitle)
+    setAuthSession(
+      account.id!,
+      account.email,
+      account.role,
+      account.name,
+      account.jobTitle,
+      account.profileImageData || null
+    )
     setNoticeMessage('Login successful.', 'success')
     navigate('/home')
   }
@@ -348,6 +368,7 @@ function LoginPage() {
       password: registerPassword,
       role: mappedRole,
       jobTitle: primaryRegisterRoleLabel,
+      jobTitles: registerRoleLabels,
     })
     if (!registration.ok) {
       setNoticeMessage(registration.reason, 'error')
@@ -369,7 +390,14 @@ function LoginPage() {
     if (intent === 'login') {
       const existing = await findAccountByEmail(email)
       if (existing) {
-        setAuthSession(email, existing.role, existing.name, existing.jobTitle)
+        setAuthSession(
+          existing.id!,
+          email,
+          existing.role,
+          existing.name,
+          existing.jobTitle,
+          existing.profileImageData || null
+        )
         setNoticeMessage('Logged in with Google account.', 'success')
         navigate('/home')
         return
@@ -476,7 +504,12 @@ function LoginPage() {
         </div>
       </header>
 
-      <section className="auth-card">
+      <section 
+        className="auth-card"
+        style={{
+          '--progress': `${activeMode === 'login' ? loginProgress : registerProgress}%`
+        } as CSSProperties}
+      >
         <article className="auth-form-panel">
           {activeMode === 'login' ? (
             <>
@@ -485,20 +518,32 @@ function LoginPage() {
                 Log In with Google
               </button>
               <div className="auth-divider">OR</div>
-              <input
-                type="email"
-                placeholder="email@example.com"
-                autoComplete="off"
-                value={loginEmail}
-                onChange={(event) => setLoginEmail(event.target.value)}
-              />
-              <input
-                type="password"
-                placeholder="*******"
-                autoComplete="new-password"
-                value={loginPassword}
-                onChange={(event) => setLoginPassword(event.target.value)}
-              />
+              <div
+                className="auth-progress-field"
+                style={getFieldProgressStyle(loginEmail.trim().length > 0)}
+              >
+                <input
+                  type="email"
+                  placeholder="email@example.com"
+                  autoComplete="off"
+                  value={loginEmail}
+                  onChange={(event) => setLoginEmail(event.target.value)}
+                  className="auth-input-field"
+                />
+              </div>
+              <div
+                className="auth-progress-field"
+                style={getFieldProgressStyle(loginPassword.trim().length > 0)}
+              >
+                <input
+                  type="password"
+                  placeholder="*******"
+                  autoComplete="new-password"
+                  value={loginPassword}
+                  onChange={(event) => setLoginPassword(event.target.value)}
+                  className="auth-input-field"
+                />
+              </div>
               <button className="auth-link" type="button">
                 Forget your Password?
               </button>
@@ -506,9 +551,6 @@ function LoginPage() {
                 LOG IN
               </button>
               {notice && <p className={`auth-notice ${noticeTone}`}>{notice}</p>}
-              <div className="auth-progress">
-                <span style={{ width: `${loginProgress}%` }}></span>
-              </div>
             </>
           ) : (
             <>
@@ -517,47 +559,67 @@ function LoginPage() {
                 Sign In with Google
               </button>
               <div className="auth-divider">OR</div>
-              <input
-                type="text"
-                placeholder="Fullname"
-                autoComplete="off"
-                value={registerName}
-                onChange={(event) => setRegisterName(event.target.value)}
-              />
-              <input
-                type="email"
-                placeholder="Email"
-                autoComplete="off"
-                value={registerEmail}
-                onChange={(event) => setRegisterEmail(event.target.value)}
-              />
-              <input
-                type="password"
-                placeholder="Password"
-                autoComplete="new-password"
-                value={registerPassword}
-                onChange={(event) => setRegisterPassword(event.target.value)}
-              />
+              <div
+                className="auth-progress-field"
+                style={getFieldProgressStyle(registerName.trim().length > 0)}
+              >
+                <input
+                  type="text"
+                  placeholder="Fullname"
+                  autoComplete="off"
+                  value={registerName}
+                  onChange={(event) => setRegisterName(event.target.value)}
+                  className="auth-input-field"
+                />
+              </div>
+              <div
+                className="auth-progress-field"
+                style={getFieldProgressStyle(registerEmail.trim().length > 0)}
+              >
+                <input
+                  type="email"
+                  placeholder="Email"
+                  autoComplete="off"
+                  value={registerEmail}
+                  onChange={(event) => setRegisterEmail(event.target.value)}
+                  className="auth-input-field"
+                />
+              </div>
+              <div
+                className="auth-progress-field"
+                style={getFieldProgressStyle(registerPassword.trim().length > 0)}
+              >
+                <input
+                  type="password"
+                  placeholder="Password"
+                  autoComplete="new-password"
+                  value={registerPassword}
+                  onChange={(event) => setRegisterPassword(event.target.value)}
+                  className="auth-input-field"
+                />
+              </div>
               <div className="auth-role-field">
                 <label>Role(s)</label>
-                <button
-                  type="button"
-                  className="auth-role-trigger"
-                  onClick={() => setIsRolePickerOpen(true)}
-                  aria-haspopup="dialog"
-                  aria-expanded={isRolePickerOpen}
+                <div
+                  className="auth-progress-field"
+                  style={getFieldProgressStyle(registerRoles.length > 0)}
                 >
-                  <span>{selectedRoleLabels}</span>
-                  <span className="auth-role-caret">v</span>
-                </button>
+                  <button
+                    type="button"
+                    className="auth-role-trigger"
+                    onClick={() => setIsRolePickerOpen(true)}
+                    aria-haspopup="dialog"
+                    aria-expanded={isRolePickerOpen}
+                  >
+                    <span>{selectedRoleLabels}</span>
+                    <span className="auth-role-caret">v</span>
+                  </button>
+                </div>
               </div>
               <button className="auth-primary" type="button" onClick={handleRegister}>
                 CREATE ACCOUNT
               </button>
               {notice && <p className={`auth-notice ${noticeTone}`}>{notice}</p>}
-              <div className="auth-progress">
-                <span style={{ width: `${registerProgress}%` }}></span>
-              </div>
             </>
           )}
         </article>

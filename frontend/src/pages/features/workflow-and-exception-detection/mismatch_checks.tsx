@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import logoAIsquared from '../../../assets/AI_assisted_Logo.png'
+import { CurrentUserAvatar } from '../../../components/ProfileAvatar'
 import './mismatch_checks.css'
 
 type QueueItem = {
@@ -400,11 +401,11 @@ function MismatchChecks() {
         <nav className="mismatch-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+              <a href="#">Docs</a>
         </nav>
         <div className="mismatch-top-actions">
           <button type="button" className="mismatch-profile-button" aria-label="Profile">
-            <span className="mismatch-profile-dot" />
+            <CurrentUserAvatar className="mismatch-profile-dot" ariaLabel="Current user profile" />
           </button>
         </div>
       </header>

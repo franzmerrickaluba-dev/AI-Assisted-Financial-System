@@ -19,6 +19,7 @@ function OCREvaluation() {
   const UPLOADS_ENDPOINT = 'http://localhost:8000/uploads'
   const OCR_ENDPOINT = 'http://localhost:8000/ocr-from-upload'
   const EXTRACT_ENDPOINT = 'http://localhost:8000/extract-fields'
+  const FIELDS_ENDPOINT = 'http://localhost:8000/fields'
   const PREVIEW_ENDPOINT = 'http://localhost:8000/preview'
   const RESET_ENDPOINT = 'http://localhost:8000/admin/reset'
 
@@ -45,7 +46,7 @@ function OCREvaluation() {
   const mapBackendFields = (backendFields: any[]): FieldItem[] => {
     const byName: Record<string, string> = {}
     ;(backendFields || []).forEach((field) => {
-      byName[field.field_name] = field.extracted_value || ''
+      byName[field.field_name] = field.corrected_value || field.extracted_value || ''
     })
     return [
       { name: 'Document Type', value: byName['Document Type'] || 'Unclassified', confidence: 0.93 },
@@ -64,14 +65,32 @@ function OCREvaluation() {
       body: JSON.stringify({ id: doc.id }),
     })
     if (!response.ok) return
-    const extractResponse = await fetch(EXTRACT_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: doc.id }),
-    })
-    if (!extractResponse.ok) return
-    const extractData = await extractResponse.json()
-    setFields(mapBackendFields(extractData.fields || []))
+
+    let backendFields: any[] = []
+    try {
+      const savedResponse = await fetch(`${FIELDS_ENDPOINT}/${doc.id}`)
+      if (savedResponse.ok) {
+        const savedData = await savedResponse.json()
+        if (Array.isArray(savedData?.fields) && savedData.fields.length > 0) {
+          backendFields = savedData.fields
+        }
+      }
+    } catch {
+      backendFields = []
+    }
+
+    if (backendFields.length === 0) {
+      const extractResponse = await fetch(EXTRACT_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: doc.id }),
+      })
+      if (!extractResponse.ok) return
+      const extractData = await extractResponse.json()
+      backendFields = Array.isArray(extractData?.fields) ? extractData.fields : []
+    }
+
+    setFields(mapBackendFields(backendFields))
   }
 
   useEffect(() => {
@@ -108,7 +127,7 @@ function OCREvaluation() {
         <nav className="ocr-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+              <a href="#">Docs</a>
         </nav>
         <div className="ocr-actions">
           <button className="ocr-reset" type="button" onClick={handleReset}>

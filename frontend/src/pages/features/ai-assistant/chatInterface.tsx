@@ -504,9 +504,6 @@ function ChatInterface() {
             <button type="button" className="active">
               Live Chat
             </button>
-            <button type="button">Linked Sources</button>
-            <button type="button">Prompt Policies</button>
-            <button type="button">Saved Threads</button>
           </nav>
 
           <div className="ai-sidebar-card">

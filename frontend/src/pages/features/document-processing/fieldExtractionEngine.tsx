@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import logoAIsquared from '../../../assets/AI_assisted_Logo.png'
+import { CurrentUserAvatar } from '../../../components/ProfileAvatar'
 import './fieldExtractionEngine.css'
 
 type UploadRecord = {
@@ -203,12 +204,12 @@ function FieldExtractionEngine() {
         <nav className="extract-nav" aria-label="Primary">
           <Link to="/home">Home</Link>
           <Link to="/about">About</Link>
-          <a href="#">Solutions</a>
+              <a href="#">Docs</a>
         </nav>
-        <div className="extract-actions">
-          <button className="extract-profile" type="button" aria-label="Profile">
-            <span></span>
-          </button>
+          <div className="extract-actions">
+            <button className="extract-profile" type="button" aria-label="Profile">
+              <CurrentUserAvatar className="extract-profile-avatar" ariaLabel="Current user profile" />
+            </button>
         </div>
       </header>
 
